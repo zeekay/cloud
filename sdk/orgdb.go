@@ -233,12 +233,13 @@ type OrgStore[T io.Closer] struct {
 	// shipEvery is how often the open durable stores that changed are shipped (see
 	// shipLoop); shipping starts with the first durable open and stops at CloseAll,
 	// which closes done.
-	shipEvery time.Duration
-	shipOnce  sync.Once
-	stopOnce  sync.Once
-	done      chan struct{}
-	shipFail  map[namespace.Namespace]shipBackoff
-	shipWarn  *LogLimiter
+	shipEvery    time.Duration
+	shipOnce     sync.Once
+	reapIdleOnce sync.Once
+	stopOnce     sync.Once
+	done         chan struct{}
+	shipFail     map[namespace.Namespace]shipBackoff
+	shipWarn     *LogLimiter
 	// closed is set by CloseAll and never cleared, which is what makes closing
 	// TERMINAL rather than a reset. Every caller of CloseAll is a Shutdown path,
 	// and a request still in flight during a rollout reaches For() after it: with
@@ -321,10 +322,10 @@ func NewOrgStoreAt[T io.Closer](b Base, subsystem string, open func(namespace.Na
 	if c.sql {
 		// In PostgreSQL mode stores are lightweight schema handles on the shared
 		// pool (nothing ships to S3 on eviction), so cap default open facades at
-		// 32 per subsystem and evict after 2m idle unless CLOUD_OPEN_STORES overrides.
+		// 16 per subsystem and evict idle facades after 2m unless CLOUD_OPEN_STORES overrides.
 		if os.Getenv("CLOUD_OPEN_STORES") == "" {
-			if c.maxOpen > 32 {
-				c.maxOpen = 32
+			if c.maxOpen > 16 {
+				c.maxOpen = 16
 			}
 			c.idleAfter = 2 * time.Minute
 		}
@@ -1065,6 +1066,7 @@ func (c *OrgStore[T]) openSQL(ns namespace.Namespace) (T, error) {
 		default:
 			c.byNS[ns] = inf.st
 			c.touch(ns)
+			c.startSQLIdleReaper()
 		}
 		c.mu.Unlock()
 		close(inf.done)
@@ -1077,6 +1079,68 @@ func (c *OrgStore[T]) openSQL(ns namespace.Namespace) (T, error) {
 	}
 	inf.st, opened = st, true
 	return st, nil
+}
+
+// startSQLIdleReaper lazily starts one background goroutine per active SQL
+// OrgStore to close schema facades idle past idleAfter, even when the open set
+// is below maxOpen. In PostgreSQL mode each facade is a lightweight *sql.DB
+// with its own database/sql connectionOpener goroutine and zero local file or
+// S3 state; reaping untouched facades lets an idle pod drain its opener
+// goroutines back to zero. Caller holds c.mu.
+func (c *OrgStore[T]) startSQLIdleReaper() {
+	if !c.sql || c.maxOpen <= 0 || c.idleAfter <= 0 || c.closed {
+		return
+	}
+	every := min(max(c.idleAfter/2, 10*time.Millisecond), time.Minute)
+	c.reapIdleOnce.Do(func() {
+		go func() {
+			t := time.NewTicker(every)
+			defer t.Stop()
+			for {
+				select {
+				case <-c.done:
+					return
+				case <-t.C:
+					c.reclaimIdleSQL()
+				}
+			}
+		}()
+	})
+}
+
+// reclaimIdleSQL closes every PostgreSQL store facade untouched for at least
+// idleAfter. Safe for concurrent callers: handles touched within idleAfter are
+// never closed, and Closing a facade only terminates its idle connectionOpener
+// goroutine while the underlying shared physical pool stays warm.
+func (c *OrgStore[T]) reclaimIdleSQL() {
+	c.mu.Lock()
+	if c.closed || !c.sql || c.maxOpen <= 0 || c.idleAfter <= 0 || len(c.byNS) == 0 {
+		c.mu.Unlock()
+		return
+	}
+	cutoff := time.Now().Add(-c.idleAfter)
+	var victims []T
+	for ns, st := range c.byNS {
+		if _, busy := c.inflight[ns]; busy {
+			continue
+		}
+		if c.used[ns].After(cutoff) {
+			continue
+		}
+		delete(c.byNS, ns)
+		delete(c.durables, ns)
+		delete(c.used, ns)
+		victims = append(victims, st)
+	}
+	if len(c.byNS) <= c.maxOpen {
+		c.over = false
+	}
+	c.mu.Unlock()
+
+	for _, st := range victims {
+		_ = st.Close()
+		c.evictions.Add(1)
+	}
 }
 
 // openDurable hydrates the org's durable snapshot into the local file (as the elected

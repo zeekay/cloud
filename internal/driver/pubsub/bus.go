@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"zap-proto.io/zip"
@@ -50,12 +51,19 @@ func (c conn) Subscribe(subject string, msgs chan<- bus.Message) (bus.Subscripti
 	})
 }
 
+// dialFailCooldown bounds how often concurrent callers may redial an unreachable
+// pubsub bus. A variable so tests can shorten it; cleared immediately on
+// Disconnect or when Serving registers an in-process bus.
+var dialFailCooldown = 5 * time.Second
+
 // held is this process's ONE client connection to the plane, dialed on first use and
 // reused by every product riding it. Guarded so a burst of concurrent first requests
 // dials once; re-dials after a close rather than latching.
 var held struct {
-	mu sync.Mutex
-	nc *nats.Conn
+	mu       sync.Mutex
+	nc       *nats.Conn
+	lastFail time.Time
+	lastErr  error
 }
 
 // Conn returns the process's live connection to the plane, dialed on first use. It
@@ -66,10 +74,17 @@ func Conn() (*nats.Conn, error) {
 	held.mu.Lock()
 	defer held.mu.Unlock()
 	if held.nc == nil || held.nc.IsClosed() {
+		if dialFailCooldown > 0 && held.lastErr != nil && time.Since(held.lastFail) < dialFailCooldown {
+			return nil, zip.Errorf(http.StatusServiceUnavailable, "bus unreachable: %v", held.lastErr)
+		}
 		nc, err := dial()
 		if err != nil {
+			held.lastFail = time.Now()
+			held.lastErr = err
 			return nil, zip.Errorf(http.StatusServiceUnavailable, "bus unreachable: %v", err)
 		}
+		held.lastFail = time.Time{}
+		held.lastErr = nil
 		held.nc = nc
 	}
 	return held.nc, nil
@@ -85,7 +100,13 @@ func Conn() (*nats.Conn, error) {
 func dial() (*nats.Conn, error) {
 	// The connection's name is what an operator reads in connz, so it is the binary
 	// asking rather than a literal that would say "pubsub" for kv.
-	opts := []nats.Option{nats.Name(filepath.Base(os.Args[0])), nats.MaxReconnects(-1)}
+	opts := []nats.Option{
+		nats.Name(filepath.Base(os.Args[0])),
+		nats.MaxReconnects(-1),
+		nats.ReconnectWait(2 * time.Second),
+		nats.ReconnectJitter(500*time.Millisecond, 2*time.Second),
+		nats.Timeout(2 * time.Second),
+	}
 	if p := here(); p != nil && !bus.Remote() {
 		return nats.Connect("", append(opts, nats.InProcessServer(p))...)
 	}
@@ -101,6 +122,8 @@ func Disconnect() {
 		held.nc.Close()
 		held.nc = nil
 	}
+	held.lastFail = time.Time{}
+	held.lastErr = nil
 }
 
 // Serving states that this process runs the bus, so a dial can reach it in memory
@@ -112,8 +135,14 @@ func Disconnect() {
 // thing this driver exists to avoid. The server knows it is running; it says so.
 func Serving(p nats.InProcessConnProvider) {
 	local.Lock()
-	defer local.Unlock()
 	local.p = p
+	local.Unlock()
+	if p != nil {
+		held.mu.Lock()
+		held.lastFail = time.Time{}
+		held.lastErr = nil
+		held.mu.Unlock()
+	}
 }
 
 // here answers the in-process server, or nil when this process runs none.

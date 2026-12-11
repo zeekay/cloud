@@ -404,6 +404,12 @@ func measure(s *cloud.Service[state], ctx context.Context, org string) (int64, e
 	return bytes, s.State.store.Measured(ctx, org, bytes, began)
 }
 
+const (
+	maxConcurrentRefreshes = 4
+	refreshFailBase        = 30 * time.Second
+	refreshFailMax         = 10 * time.Minute
+)
+
 // holdings runs the re-measures a publish asks for, off the request, and lets
 // Shutdown wait for the ones in flight before the store closes under them. A burst
 // of publishes from one org costs one listing in flight and at most one more after
@@ -413,23 +419,45 @@ type holdings struct {
 	cooldown time.Duration
 	now      func() time.Time
 
-	mu       sync.Mutex
-	closed   bool
-	busy     map[string]bool      // an org whose listing is running
-	again    map[string]bool      // an org published to while its listing ran
-	lastDone map[string]time.Time // last completed listing per org
-	wg       sync.WaitGroup
+	mu         sync.Mutex
+	closed     bool
+	busy       map[string]bool      // an org whose listing is running
+	again      map[string]bool      // an org published to while its listing ran
+	lastDone   map[string]time.Time // last completed listing per org
+	failStreak map[string]int       // consecutive refresh failures per org
+	retryAfter map[string]time.Time // backoff deadline after refresh failure
+	sem        chan struct{}        // global cap on concurrent S3 listings across orgs
+	wg         sync.WaitGroup
 }
 
 func newHoldings(life context.Context) *holdings {
 	return &holdings{
-		life:     life,
-		cooldown: minRefreshInterval,
-		now:      time.Now,
-		busy:     map[string]bool{},
-		again:    map[string]bool{},
-		lastDone: map[string]time.Time{},
+		life:       life,
+		cooldown:   minRefreshInterval,
+		now:        time.Now,
+		busy:       map[string]bool{},
+		again:      map[string]bool{},
+		lastDone:   map[string]time.Time{},
+		failStreak: map[string]int{},
+		retryAfter: map[string]time.Time{},
+		sem:        make(chan struct{}, maxConcurrentRefreshes),
 	}
+}
+
+// refreshFailureBackoff returns bounded exponential backoff for consecutive
+// refresh failures: 30s, 60s, 2m, 4m, 8m, capped at 10m.
+func refreshFailureBackoff(streak int) time.Duration {
+	if streak <= 1 {
+		return refreshFailBase
+	}
+	d := refreshFailBase
+	for i := 1; i < streak && d < refreshFailMax; i++ {
+		d *= 2
+	}
+	if d > refreshFailMax {
+		return refreshFailMax
+	}
+	return d
 }
 
 // refresh re-measures org in the background. A publish calls it once its bytes
@@ -454,14 +482,22 @@ func refresh(s *cloud.Service[state], org string) {
 		h.mu.Unlock()
 		return
 	}
+	now := nowFn()
+	if h.retryAfter != nil {
+		if until := h.retryAfter[org]; !until.IsZero() && now.Before(until) {
+			h.mu.Unlock()
+			return
+		}
+	}
 	if h.cooldown > 0 {
-		if last := h.lastDone[org]; !last.IsZero() && nowFn().Sub(last) < h.cooldown {
+		if last := h.lastDone[org]; !last.IsZero() && now.Sub(last) < h.cooldown {
 			h.mu.Unlock()
 			return
 		}
 	}
 	h.busy[org] = true
 	h.wg.Add(1)
+	sem := h.sem
 	h.mu.Unlock()
 	s.Go("projects.storage.refresh", []any{"org", org}, func() {
 		defer h.wg.Done()
@@ -476,6 +512,14 @@ func refresh(s *cloud.Service[state], org string) {
 				h.mu.Unlock()
 			}
 		}()
+		if sem != nil {
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-h.life.Done():
+				return
+			}
+		}
 		for {
 			_, err := measure(s, h.life, org)
 			if err != nil && h.life.Err() == nil {
@@ -486,6 +530,23 @@ func refresh(s *cloud.Service[state], org string) {
 			h.mu.Lock()
 			if err == nil {
 				h.lastDone[org] = nowFn()
+				delete(h.failStreak, org)
+				delete(h.retryAfter, org)
+			} else {
+				if h.failStreak == nil {
+					h.failStreak = map[string]int{}
+				}
+				if h.retryAfter == nil {
+					h.retryAfter = map[string]time.Time{}
+				}
+				h.failStreak[org]++
+				h.retryAfter[org] = nowFn().Add(refreshFailureBackoff(h.failStreak[org]))
+				// Stop looping on S3 failure instead of retrying immediately via again[org].
+				delete(h.busy, org)
+				delete(h.again, org)
+				done = true
+				h.mu.Unlock()
+				return
 			}
 			if !h.again[org] || h.life.Err() != nil {
 				delete(h.busy, org)
