@@ -77,9 +77,9 @@ type projectFlight struct {
 // workflow definitions.
 type state struct {
 	mu       sync.RWMutex
-	projects map[string]string          // org → flow project id, cached after first resolution
-	inflight map[string]*projectFlight  // per-org singleflight so network I/O never blocks other orgs
-	runs     *dagRunStore               // bounded per-(org, workflow) native Go run traces
+	projects map[string]string           // org → flow project id, cached after first resolution
+	inflight map[string]*projectFlight   // per-org singleflight so network I/O never blocks other orgs
+	runs     *dagRunStore                // bounded per-(org, workflow) native Go run traces
 	stores   *cloud.OrgStore[*flowStore] // per-org durable run, stage & idempotency ledger
 }
 
@@ -268,10 +268,6 @@ type flowRun struct {
 	ApprovalID string `json:"approval_id,omitempty"`
 	// Approval is an alias for ApprovalID.
 	Approval string `json:"approval,omitempty"`
-	// ApprovalReceiptID records an already-issued server approval consumption receipt id.
-	ApprovalReceiptID string `json:"approval_receipt_id,omitempty"`
-	// PayloadHash is the canonical payload digest bound to the approval and stage.
-	PayloadHash string `json:"payload_hash,omitempty"`
 	// IdempotencyKey optionally carries the stage-level idempotency key for reconciliation.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
 	// FlowIdempotencyKey optionally carries the flow-step idempotency key for reconciliation.

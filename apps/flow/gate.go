@@ -70,17 +70,17 @@ func stageRequiresApproval(raw json.RawMessage, stage string) bool {
 	return false
 }
 
-// flowRunPayloadDigest digests the canonical request fields so reusing an
-// Idempotency-Key with a different payload is always refused with 409 Conflict.
+// flowRunPayloadDigest is the sha256 of the canonical JSON of what a run executes:
+// the workflow and every field that shapes the execution. It is the one digest the
+// run is bound by — the idempotency ledger refuses a reused key with another digest
+// (409), and an approval is consumed against it, so an approval releases exactly the
+// run the approver saw and nothing else. The server computes it; a caller never
+// supplies a hash.
 func flowRunPayloadDigest(workflowID string, in *flowRun) string {
 	objType, objID := "", ""
 	if in.Object != nil {
 		objType = strings.TrimSpace(in.Object.Type)
 		objID = strings.TrimSpace(in.Object.ID)
-	}
-	approvalID := strings.TrimSpace(in.ApprovalID)
-	if approvalID == "" {
-		approvalID = strings.TrimSpace(in.Approval)
 	}
 	b, _ := json.Marshal(struct {
 		Workflow      string          `json:"workflow"`
@@ -93,8 +93,6 @@ func flowRunPayloadDigest(workflowID string, in *flowRun) string {
 		Action        string          `json:"action"`
 		ObjectType    string          `json:"object_type"`
 		ObjectID      string          `json:"object_id"`
-		ApprovalID    string          `json:"approval_id"`
-		PayloadHash   string          `json:"payload_hash"`
 	}{
 		Workflow:      workflowID,
 		Input:         in.Input,
@@ -106,8 +104,6 @@ func flowRunPayloadDigest(workflowID string, in *flowRun) string {
 		Action:        strings.TrimSpace(in.Action),
 		ObjectType:    objType,
 		ObjectID:      objID,
-		ApprovalID:    approvalID,
-		PayloadHash:   strings.TrimSpace(in.PayloadHash),
 	})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
@@ -206,7 +202,9 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 	if approvalID == "" {
 		approvalID = strings.TrimSpace(in.Approval)
 	}
-	approvalReceiptID := strings.TrimSpace(in.ApprovalReceiptID)
+	// A receipt exists only once apps/auto has consumed the approval below; the
+	// request carries none.
+	approvalReceiptID := ""
 	requiresApproval := stageRequiresApproval(raw, stage)
 	needsLedger := stage != "" || approvalID != "" || idemKey != "" || requiresApproval
 
@@ -284,7 +282,7 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 			ApprovalReceiptID:  approvalReceiptID,
 			IdempotencyKey:     stageKey,
 			FlowIdempotencyKey: flowKey,
-			PayloadHash:        strings.TrimSpace(in.PayloadHash),
+			PayloadHash:        digest,
 			Status:             runStatusRunning,
 		})
 		if rerr != nil {
@@ -302,19 +300,16 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 		}
 	}
 
-	// 3. Server-side gated-stage enforcement and atomic approval consumption.
-	if requiresApproval && approvalID == "" && approvalReceiptID == "" {
+	// 3. Gated-stage enforcement: a gated stage runs only through an approval that
+	//    apps/auto consumes here, as the IAM caller, bound to this run's digest.
+	if requiresApproval && approvalID == "" {
 		releaseStage()
 		return nil, zip.ErrForbidden("approval_unknown: gated workflow stage requires a server-authoritative approval")
 	}
-	if approvalID != "" && approvalReceiptID == "" {
+	if approvalID != "" {
 		if stage == "" {
 			releaseStage()
 			return nil, zip.ErrBadRequest("stage is required when consuming an approval on a flow run")
-		}
-		if strings.TrimSpace(in.PayloadHash) == "" {
-			releaseStage()
-			return nil, zip.ErrBadRequest("payload_hash is required when consuming an approval on a flow run")
 		}
 		action := strings.TrimSpace(in.Action)
 		if action == "" {
@@ -325,7 +320,7 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 			Approval:       approvalID,
 			Operation:      action,
 			Target:         stageTarget(id, stage, in.Object, in.OpportunityID),
-			Digest:         strings.TrimSpace(in.PayloadHash),
+			Digest:         digest,
 			WorkflowID:     id,
 			OpportunityID:  strings.TrimSpace(in.OpportunityID),
 			Stage:          stage,
@@ -399,7 +394,7 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 				ApprovalReceiptID:  approvalReceiptID,
 				IdempotencyKey:     stageKey,
 				FlowIdempotencyKey: flowKey,
-				PayloadHash:        strings.TrimSpace(in.PayloadHash),
+				PayloadHash:        digest,
 				Status:             runStatusCompleted,
 				ResponseJSON:       string(finalRaw),
 			})

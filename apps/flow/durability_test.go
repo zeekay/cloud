@@ -162,12 +162,11 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 	//    different payload under same key (409), and rejects new/empty key for
 	//    same stage (409).
 	qualPayload, _ := json.Marshal(map[string]any{
-		"workflow":            wfAcme.ID,
-		"stage":               "qualification",
-		"opportunity_id":      "opp-1",
-		"idempotency_key":     "stage-qual-1",
+		"workflow":             wfAcme.ID,
+		"stage":                "qualification",
+		"opportunity_id":       "opp-1",
+		"idempotency_key":      "stage-qual-1",
 		"flow_idempotency_key": "flow-qual-1",
-		"payload_hash":        "hash-qual-1",
 	})
 	st, firstQual := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "flow-qual-1", string(qualPayload))
 	if st != http.StatusOK || upstreamRuns.Load() != 1 {
@@ -185,7 +184,7 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 		"workflow":       wfAcme.ID,
 		"stage":          "qualification",
 		"opportunity_id": "opp-1",
-		"payload_hash":   "hash-DIFFERENT",
+		"input":          "a different input",
 	})
 	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "flow-qual-1", string(diffPayload)); st != http.StatusConflict {
 		t.Fatalf("mismatched idempotency payload = %d %s, want 409", st, body)
@@ -206,25 +205,59 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 		"opportunity_id": "opp-1",
 		"action":         "solar.lead_to_pto.contract",
 		"object":         map[string]string{"type": "opportunities", "id": "opp-1"},
-		"payload_hash":   "hash-ctr-1",
 	})
 	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "flow-ctr-noappr", string(noApprPayload)); st != http.StatusForbidden {
 		t.Fatalf("gated stage without approval = %d %s, want 403", st, body)
 	}
 
-	// Expired approval -> 403 and frees stage.
+	// A receipt is server data: one supplied by the caller consumes nothing and
+	// releases nothing.
+	forgedReceiptPayload, _ := json.Marshal(map[string]any{
+		"workflow":            wfAcme.ID,
+		"stage":               "contract",
+		"opportunity_id":      "opp-1",
+		"action":              "solar.lead_to_pto.contract",
+		"object":              map[string]string{"type": "opportunities", "id": "opp-1"},
+		"approval_receipt_id": "rcpt-forged",
+	})
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "flow-ctr-forged", string(forgedReceiptPayload)); st != http.StatusForbidden && st != http.StatusBadRequest {
+		t.Fatalf("gated stage with caller-supplied receipt = %d %s, want 403/400", st, body)
+	}
+	if upstreamRuns.Load() != 1 {
+		t.Fatalf("upstream runs after refused gated runs = %d, want 1", upstreamRuns.Load())
+	}
+
+	// The approval binds the server's digest of exactly what the contract stage
+	// executes; the approver saw that and nothing else.
+	ctrDigest := flowRunPayloadDigest(wfAcme.ID, &flowRun{
+		Stage:         "contract",
+		OpportunityID: "opp-1",
+		Action:        "solar.lead_to_pto.contract",
+		Object:        &flowObject{Type: "opportunities", ID: "opp-1"},
+	})
+	ctrTarget := "flows/" + wfAcme.ID + "/stages/contract/objects/opportunities/opp-1"
 	apprMu.Lock()
-	apprs["apr-expired"] = &mockAppr{
-		org: "solar-acme", action: "solar.lead_to_pto.contract",
-		target: "flows/" + wfAcme.ID + "/stages/contract/objects/opportunities/opp-1",
-		digest: "hash-ctr-1", expired: true,
-	}
-	apprs["apr-valid"] = &mockAppr{
-		org: "solar-acme", action: "solar.lead_to_pto.contract",
-		target: "flows/" + wfAcme.ID + "/stages/contract/objects/opportunities/opp-1",
-		digest: "hash-ctr-1",
-	}
+	apprs["apr-expired"] = &mockAppr{org: "solar-acme", action: "solar.lead_to_pto.contract", target: ctrTarget, digest: ctrDigest, expired: true}
+	apprs["apr-valid"] = &mockAppr{org: "solar-acme", action: "solar.lead_to_pto.contract", target: ctrTarget, digest: ctrDigest}
+	apprs["apr-other-input"] = &mockAppr{org: "solar-acme", action: "solar.lead_to_pto.contract", target: ctrTarget,
+		digest: flowRunPayloadDigest(wfAcme.ID, &flowRun{Stage: "contract", OpportunityID: "opp-1", Action: "solar.lead_to_pto.contract",
+			Object: &flowObject{Type: "opportunities", ID: "opp-1"}, Input: "what the approver did not see"})}
 	apprMu.Unlock()
+
+	// An approval of different parameters does not release this run (409).
+	otherInputPayload, _ := json.Marshal(map[string]any{
+		"workflow":       wfAcme.ID,
+		"stage":          "contract",
+		"opportunity_id": "opp-1",
+		"action":         "solar.lead_to_pto.contract",
+		"object":         map[string]string{"type": "opportunities", "id": "opp-1"},
+		"approval_id":    "apr-other-input",
+	})
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "flow-ctr-other", string(otherInputPayload)); st != http.StatusConflict {
+		t.Fatalf("approval bound to other parameters = %d %s, want 409", st, body)
+	}
+
+	// Expired approval -> 403 and frees stage.
 
 	expPayload, _ := json.Marshal(map[string]any{
 		"workflow":       wfAcme.ID,
@@ -233,7 +266,6 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 		"action":         "solar.lead_to_pto.contract",
 		"object":         map[string]string{"type": "opportunities", "id": "opp-1"},
 		"approval_id":    "apr-expired",
-		"payload_hash":   "hash-ctr-1",
 	})
 	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "flow-ctr-exp", string(expPayload)); st != http.StatusForbidden {
 		t.Fatalf("expired approval = %d %s, want 403", st, body)
@@ -247,7 +279,6 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 		"action":         "solar.lead_to_pto.contract",
 		"object":         map[string]string{"type": "opportunities", "id": "opp-1"},
 		"approval_id":    "apr-valid",
-		"payload_hash":   "hash-ctr-1",
 	})
 	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-beta", "solar-beta", "beta-steal", string(betaStealPayload)); st != http.StatusForbidden {
 		t.Fatalf("cross-tenant approval theft = %d %s, want 403", st, body)
@@ -272,20 +303,21 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 		"action":               "solar.lead_to_pto.contract",
 		"object":               map[string]string{"type": "opportunities", "id": "opp-1"},
 		"approval_id":          "apr-valid",
-		"payload_hash":         "hash-ctr-1",
 		"idempotency_key":      "stage-ctr-1",
 		"flow_idempotency_key": "flow-ctr-1",
 	})
 	var wins, conflicts atomic.Int32
+	var winBody atomic.Value
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			code, _ := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", fmt.Sprintf("ctr-race-%d", idx), string(validCtrPayload))
+			code, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", fmt.Sprintf("ctr-race-%d", idx), string(validCtrPayload))
 			switch code {
 			case http.StatusOK:
 				wins.Add(1)
+				winBody.Store(body)
 			case http.StatusConflict:
 				conflicts.Add(1)
 			default:
@@ -296,6 +328,10 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 	wg.Wait()
 	if wins.Load() != 1 || conflicts.Load() != 7 || upstreamRuns.Load() != 2 {
 		t.Fatalf("concurrent stage race: wins=%d conflicts=%d upstreamRuns=%d (want 1, 7, 2)", wins.Load(), conflicts.Load(), upstreamRuns.Load())
+	}
+	// The run reports the receipt apps/auto minted, and only that.
+	if body, _ := winBody.Load().(string); !strings.Contains(body, `"approval_receipt_id":"rcpt-apr-valid"`) {
+		t.Fatalf("winning contract run lacks the server receipt: %s", body)
 	}
 
 	// 4. Simulate PROCESS RESTART over the same DataDir (all memory cleared!).
