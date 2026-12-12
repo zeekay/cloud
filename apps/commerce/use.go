@@ -390,7 +390,7 @@ func Use(app *zip.App, deps cloud.Deps) error {
 	// Native checkout customer mail approval gate: every outbound customer
 	// confirmation or tracking message must consume ONE human approval in Hanzo
 	// Auto (automations_approvals) over the internal peer plane before sending.
-	commercestore.ApproveMessage = approveCustomerMessage
+	commercestore.Approvals = autoApprover{}
 
 	// THE ONE GROUP the module's own route tables bind onto, at commerce's own
 	// root. Chain mirrors the standalone /v1 bundle: gated request context, host,

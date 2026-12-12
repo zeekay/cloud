@@ -104,7 +104,7 @@ require (
 	hanzo.ai/base v1.5.112
 	hanzo.ai/cek v0.2.12
 	hanzo.ai/ci v1.0.134-0.20261114032131-e71377ee80a3
-	hanzo.ai/commerce v1.50.293
+	hanzo.ai/commerce v1.50.295
 	hanzo.ai/dbx v1.17.6
 	hanzo.ai/decimal v0.1.3
 	hanzo.ai/doctype v0.1.6

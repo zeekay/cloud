@@ -37,16 +37,36 @@ var (
 	sweepCheckouts      = commercestore.SweepCheckouts
 )
 
-// approveCustomerMessage is the host wiring for commercestore.ApproveMessage.
-// It atomically verifies and consumes ONE human approval in Hanzo Auto
+// autoApprover is the host wiring for commercestore.Approvals. Consumption is
+// one authoritative, atomic claim of ONE human approval in Hanzo Auto
 // (automations_approvals) over the internal peer plane, bound strictly to the
-// tenant org (carried by the plane, never the payload), action ("customer.message"),
-// exact message digest, and per-order idempotency key.
+// tenant org (carried by the plane, never the payload), the scope
+// ("customer.message"), the exact message digest, and the per-order-message key.
+// Auto enforces the non-self human decider, single use (409 on replay) and expiry.
 //
-// Fail-closed: any missing org/action/digest/key, refusal (403/404/409/410),
-// unsigned/mismatched receipt, or unavailable Auto plane returns false so zero
+// Request raises nothing: an approval for this digest is a decision card a person
+// opens in Inbox (its continuation metadata carries "digest"), as before. It
+// returns the Key as the ref's ID and the digest it was asked about, which are
+// exactly what Consume presents to Auto, so a retry after a crash consumes the same
+// approval once.
+//
+// Fail-closed: any missing org/scope/digest/key, refusal (403/404/409/410),
+// unsigned or mismatched receipt, or unavailable Auto plane is false, so zero
 // unapproved customer mail is ever sent.
-func approveCustomerMessage(ctx context.Context, org *commerceorg.Organization, action, digest, key string) (bool, error) {
+type autoApprover struct{}
+
+func (autoApprover) Request(_ context.Context, org *commerceorg.Organization, r commercestore.ApprovalRequest) (commercestore.ApprovalRef, error) {
+	if org == nil || strings.TrimSpace(org.Name) == "" || strings.TrimSpace(r.Key) == "" || strings.TrimSpace(r.Digest) == "" {
+		return commercestore.ApprovalRef{}, errors.New("commerce: an approval request needs an org, a key and a digest")
+	}
+	return commercestore.ApprovalRef{ID: strings.TrimSpace(r.Key), Digest: strings.TrimSpace(r.Digest)}, nil
+}
+
+func (autoApprover) Consume(ctx context.Context, org *commerceorg.Organization, ref commercestore.ApprovalRef, scope string) (bool, error) {
+	return consumeCustomerApproval(ctx, org, scope, ref.Digest, ref.ID)
+}
+
+func consumeCustomerApproval(ctx context.Context, org *commerceorg.Organization, action, digest, key string) (bool, error) {
 	if org == nil {
 		return false, nil
 	}

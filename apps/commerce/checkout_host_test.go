@@ -78,11 +78,23 @@ func TestCheckoutHost_CrossTenantStripeIsolationThroughMountedCloud(t *testing.T
 	}
 }
 
+// approveMessage is what the store does for one queued message: ask, then consume,
+// through the host's gate.
+func approveMessage(org *commerceorg.Organization, digest, key string) (bool, error) {
+	ap := commercestore.Approvals
+	ref, err := ap.Request(context.Background(), org, commercestore.ApprovalRequest{Scope: "customer.message", Key: key, Digest: digest})
+	if err != nil {
+		return false, err
+	}
+	return ap.Consume(context.Background(), org, ref, "customer.message")
+}
+
 func TestCheckoutHost_ApproveMessageAuthoritativeConsume(t *testing.T) {
-	prevApprove := commercestore.ApproveMessage
+	prevApprove := commercestore.Approvals
 	prevConsume := consumeAutoApproval
+	commercestore.Approvals = autoApprover{}
 	t.Cleanup(func() {
-		commercestore.ApproveMessage = prevApprove
+		commercestore.Approvals = prevApprove
 		consumeAutoApproval = prevConsume
 	})
 
@@ -96,7 +108,7 @@ func TestCheckoutHost_ApproveMessageAuthoritativeConsume(t *testing.T) {
 	consumeAutoApproval = func(context.Context, *client.ApprovalConsumeIn) (*client.ApprovalConsumeOut, error) {
 		return nil, errors.New("auto plane unavailable")
 	}
-	if ok, err := commercestore.ApproveMessage(context.Background(), carbon, "customer.message", digest, "ord_1:confirmation"); ok || err == nil {
+	if ok, err := approveMessage(carbon, digest, "ord_1:confirmation"); ok || err == nil {
 		t.Fatalf("unavailable plane = (%v, %v), want (false, err)", ok, err)
 	}
 
@@ -134,30 +146,40 @@ func TestCheckoutHost_ApproveMessageAuthoritativeConsume(t *testing.T) {
 	}
 
 	// Cross-org denied -> withheld.
-	if ok, err := commercestore.ApproveMessage(context.Background(), other, "customer.message", digest, "ord_1:confirmation"); ok || err != nil {
+	if ok, err := approveMessage(other, digest, "ord_1:confirmation"); ok || err != nil {
 		t.Fatalf("cross-org = (%v, %v), want (false, nil)", ok, err)
 	}
 	// Forged digest denied -> withheld.
-	if ok, err := commercestore.ApproveMessage(context.Background(), carbon, "customer.message", "forged", "ord_1:confirmation"); ok || err != nil {
+	if ok, err := approveMessage(carbon, "forged", "ord_1:confirmation"); ok || err != nil {
 		t.Fatalf("forged digest = (%v, %v), want (false, nil)", ok, err)
 	}
 	// Valid approval -> consumed once and allowed.
-	if ok, err := commercestore.ApproveMessage(context.Background(), carbon, "customer.message", digest, "ord_1:confirmation"); !ok || err != nil {
+	if ok, err := approveMessage(carbon, digest, "ord_1:confirmation"); !ok || err != nil {
 		t.Fatalf("valid approval = (%v, %v), want (true, nil)", ok, err)
 	}
 	// Exact same key crash-retry -> idempotent true.
-	if ok, err := commercestore.ApproveMessage(context.Background(), carbon, "customer.message", digest, "ord_1:confirmation"); !ok || err != nil {
+	if ok, err := approveMessage(carbon, digest, "ord_1:confirmation"); !ok || err != nil {
 		t.Fatalf("same-key retry = (%v, %v), want (true, nil)", ok, err)
 	}
 	// Replay under a different order key -> 409 Conflict -> withheld.
-	if ok, err := commercestore.ApproveMessage(context.Background(), carbon, "customer.message", digest, "ord_2:confirmation"); ok || err != nil {
+	if ok, err := approveMessage(carbon, digest, "ord_2:confirmation"); ok || err != nil {
 		t.Fatalf("replay with different key = (%v, %v), want (false, nil)", ok, err)
+	}
+	// A self-approval or machine decider (403) and an expired approval (403) are
+	// refused by Auto and withheld here.
+	for _, msg := range []string{"self_or_machine_approval_forbidden: requester cannot approve own action", "approval_expired: approval has expired", "approval_not_approved: approval is still pending"} {
+		consumeAutoApproval = func(context.Context, *client.ApprovalConsumeIn) (*client.ApprovalConsumeOut, error) {
+			return nil, zip.ErrForbidden(msg)
+		}
+		if ok, err := approveMessage(carbon, digest, "ord_4:confirmation"); ok || err != nil {
+			t.Fatalf("%s = (%v, %v), want (false, nil)", msg, ok, err)
+		}
 	}
 	// Unsigned receipt -> fail-closed.
 	consumeAutoApproval = func(ctx context.Context, in *client.ApprovalConsumeIn) (*client.ApprovalConsumeOut, error) {
 		return &client.ApprovalConsumeOut{Status: "consumed", OrgID: "carbon", Action: in.Operation, Signature: ""}, nil
 	}
-	if ok, err := commercestore.ApproveMessage(context.Background(), carbon, "customer.message", digest, "ord_3:confirmation"); ok || err != nil {
+	if ok, err := approveMessage(carbon, digest, "ord_3:confirmation"); ok || err != nil {
 		t.Fatalf("unsigned receipt = (%v, %v), want (false, nil)", ok, err)
 	}
 }

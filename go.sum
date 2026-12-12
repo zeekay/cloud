@@ -3215,6 +3215,8 @@ hanzo.ai/ci v1.0.134-0.20261114032131-e71377ee80a3 h1:JhK/JCA4wcSMJ5OlnvBY2I1o93
 hanzo.ai/ci v1.0.134-0.20261114032131-e71377ee80a3/go.mod h1:5dmBmdf8BKH5x0zHInQpp1X6s5RyS4e3pOTEHT89uOA=
 hanzo.ai/commerce v1.50.293 h1:u3jS5nnMBX2rnqnYS07XOKkiDVijU77gA4U0qGGxaLs=
 hanzo.ai/commerce v1.50.293/go.mod h1:TbaxXcmTfJ1sD0EyM/jNfDQR1y+UJD1YJvARpw50Cn8=
+hanzo.ai/commerce v1.50.295 h1:bQCV10OLhwewhB/rvgJa1SdixuDQwr2NxXF5ME4l0XM=
+hanzo.ai/commerce v1.50.295/go.mod h1:TbaxXcmTfJ1sD0EyM/jNfDQR1y+UJD1YJvARpw50Cn8=
 hanzo.ai/csqlite v0.1.4 h1:ER196WW41jGKnvZHQa70B5dZnIknPGbThzuHHCVjpFA=
 hanzo.ai/csqlite v0.1.4/go.mod h1:xerBKfUV5y95v7FZklcs5CesEqgZ4OZE6nDcCpB2hoQ=
 hanzo.ai/dbx v1.17.6 h1:dSY7t6jZUPTZ4BaG62LmIngCRhI+0jfxfy6j1GVr3/4=
