@@ -229,7 +229,7 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 
 	// The approval binds the server's digest of exactly what the contract stage
 	// executes; the approver saw that and nothing else.
-	ctrDigest := flowRunPayloadDigest(wfAcme.ID, &flowRun{
+	ctrDigest := flowRunPayloadDigest(wfAcme.ID, json.RawMessage(createdAcme), &flowRun{
 		Stage:         "contract",
 		OpportunityID: "opp-1",
 		Action:        "solar.lead_to_pto.contract",
@@ -240,7 +240,7 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 	apprs["apr-expired"] = &mockAppr{org: "solar-acme", action: "solar.lead_to_pto.contract", target: ctrTarget, digest: ctrDigest, expired: true}
 	apprs["apr-valid"] = &mockAppr{org: "solar-acme", action: "solar.lead_to_pto.contract", target: ctrTarget, digest: ctrDigest}
 	apprs["apr-other-input"] = &mockAppr{org: "solar-acme", action: "solar.lead_to_pto.contract", target: ctrTarget,
-		digest: flowRunPayloadDigest(wfAcme.ID, &flowRun{Stage: "contract", OpportunityID: "opp-1", Action: "solar.lead_to_pto.contract",
+		digest: flowRunPayloadDigest(wfAcme.ID, json.RawMessage(createdAcme), &flowRun{Stage: "contract", OpportunityID: "opp-1", Action: "solar.lead_to_pto.contract",
 			Object: &flowObject{Type: "opportunities", ID: "opp-1"}, Input: "what the approver did not see"})}
 	apprMu.Unlock()
 

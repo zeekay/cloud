@@ -255,8 +255,12 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 	soon := time.Now().Add(time.Hour)
 
 	// 2. Solar #2 path: POST /v1/flow/runs atomically consumes approval via REAL
-	//    apps/auto peer plane socket.
-	aprContract := seedApproval("solar-acme", wfAcme.ID, "contract", "opp-1", "solar.lead_to_pto.contract", "rep@acme.test", "owner@acme.test", "", soon)
+	//    apps/auto peer plane socket, bound to server ComputeExecutionDigest.
+	ctrExecDigest := flow.ComputeExecutionDigest(
+		wfAcme.ID, rawAcmeWF, "", "", nil,
+		"contract", "opp-1", "", "solar.lead_to_pto.contract", "opportunities", "opp-1",
+	)
+	aprContract := seedApproval("solar-acme", wfAcme.ID, "contract", "opp-1", "solar.lead_to_pto.contract", "rep@acme.test", "owner@acme.test", ctrExecDigest, soon)
 
 	// Cross-tenant theft by solar-beta MUST fail with 403 and leave approval unconsumed.
 	if code, body := doHostJSON(t, app, http.MethodPost, "/v1/flow/runs", "solar-beta", "u-beta", "beta-theft", map[string]any{
@@ -266,9 +270,29 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 		"action":         "solar.lead_to_pto.contract",
 		"object":         map[string]string{"type": "opportunities", "id": "opp-1"},
 		"approval_id":    aprContract,
-		"payload_hash":   "hash-ctr-1",
 	}); code != http.StatusForbidden {
 		t.Fatalf("cross-tenant approval theft via flow = %d %s, want 403", code, body)
+	}
+
+	// Omitting stage on a workflow declaring gated_stages MUST fail closed (403).
+	if code, body := doHostJSON(t, app, http.MethodPost, "/v1/flow/runs", "solar-acme", "u-acme", "omit-stage", map[string]any{
+		"workflow":       wfAcme.ID,
+		"opportunity_id": "opp-1",
+	}); code != http.StatusForbidden {
+		t.Fatalf("omitted stage on gated workflow = %d %s, want 403", code, body)
+	}
+
+	// Parameter tampering (changed input) MUST fail closed (409) and leave approval unconsumed.
+	if code, body := doHostJSON(t, app, http.MethodPost, "/v1/flow/runs", "solar-acme", "u-acme", "tamper-input", map[string]any{
+		"workflow":       wfAcme.ID,
+		"stage":          "contract",
+		"opportunity_id": "opp-1",
+		"input":          "tampered-parameters",
+		"action":         "solar.lead_to_pto.contract",
+		"object":         map[string]string{"type": "opportunities", "id": "opp-1"},
+		"approval_id":    aprContract,
+	}); code != http.StatusConflict {
+		t.Fatalf("parameter tampering with valid approval = %d %s, want 409", code, body)
 	}
 
 	// Legitimate run by solar-acme consumes approval atomically over auto's plane socket.
@@ -279,7 +303,6 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 		"action":               "solar.lead_to_pto.contract",
 		"object":               map[string]string{"type": "opportunities", "id": "opp-1"},
 		"approval_id":          aprContract,
-		"payload_hash":         canonDigest("solar-acme", "solar.lead_to_pto.contract", "rep@acme.test", "flows/"+wfAcme.ID+"/stages/contract/objects/opportunities/opp-1", "{}"),
 		"idempotency_key":      "stage-ctr-1",
 		"flow_idempotency_key": "flow-ctr-1",
 	}
@@ -290,55 +313,75 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 
 	// Attempting to re-consume the SAME approval via canonical POST /v1/auto/inbox/:id/consume
 	// MUST return 409 Conflict!
-	ctrDigest := canonDigest("solar-acme", "solar.lead_to_pto.contract", "rep@acme.test", "flows/"+wfAcme.ID+"/stages/contract/objects/opportunities/opp-1", "{}")
 	if code, body := doHostJSON(t, app, http.MethodPost, "/v1/auto/inbox/"+aprContract+"/consume", "solar-acme", "u-acme", "reuse-attempt", map[string]any{
 		"orgId":         "solar-acme",
 		"scope":         "solar.lead_to_pto.contract",
-		"paramsDigest":  ctrDigest,
+		"paramsDigest":  ctrExecDigest,
 		"policyVersion": 1,
 	}); code != http.StatusConflict {
 		t.Fatalf("consumed approval reuse via HTTP = %d %s, want 409", code, body)
 	}
 
-	// 3. Canonical HTTP consume path: POST /v1/auto/inbox/:id/consume returns
-	//    signed receipt, followed by idempotent POST /v1/flow/runs + durable
-	//    POST /v1/task/projects/SOLAR/issues checkpoint.
-	ptoTarget := "flows/" + wfAcme.ID + "/stages/pto/objects/opportunities/opp-1"
-	ptoDigest := canonDigest("solar-acme", "solar.lead_to_pto.pto", "rep@acme.test", ptoTarget, "{}")
-	aprPTO := seedApproval("solar-acme", wfAcme.ID, "pto", "opp-1", "solar.lead_to_pto.pto", "rep@acme.test", "owner@acme.test", ptoDigest, soon)
-	code, rcptRaw := doHostJSON(t, app, http.MethodPost, "/v1/auto/inbox/"+aprPTO+"/consume", "solar-acme", "u-acme", "consume-pto-1", map[string]any{
+	// 3a. Canonical direct HTTP consume path: POST /v1/auto/inbox/:id/consume returns
+	//     signed single-use receipt, AND smuggling that receipt into POST /v1/flow/runs
+	//     without an unconsumed approval MUST be refused (403, zero effect).
+	utilTarget := "flows/" + wfAcme.ID + "/stages/utility_approval/objects/opportunities/opp-1"
+	directDigest := canonDigest("solar-acme", "solar.lead_to_pto.utility_approval", "rep@acme.test", utilTarget, "{}")
+	aprDirect := seedApproval("solar-acme", wfAcme.ID, "utility_approval", "opp-1", "solar.lead_to_pto.utility_approval", "rep@acme.test", "owner@acme.test", directDigest, soon)
+	code, directRcptRaw := doHostJSON(t, app, http.MethodPost, "/v1/auto/inbox/"+aprDirect+"/consume", "solar-acme", "u-acme", "consume-direct-1", map[string]any{
 		"orgId":         "solar-acme",
-		"scope":         "solar.lead_to_pto.pto",
-		"paramsDigest":  ptoDigest,
+		"scope":         "solar.lead_to_pto.utility_approval",
+		"paramsDigest":  directDigest,
 		"policyVersion": 1,
 	})
 	if code != http.StatusOK {
-		t.Fatalf("direct approval consume = %d %s, want 200", code, rcptRaw)
+		t.Fatalf("direct approval consume = %d %s, want 200", code, directRcptRaw)
 	}
-	var rcpt struct {
+	var directRcpt struct {
 		Status           string `json:"status"`
 		ReceiptHash      string `json:"receiptHash"`
 		ReceiptSignature string `json:"receiptSignature"`
-		ReceiptID        string
 	}
-	_ = json.Unmarshal(rcptRaw, &rcpt)
-	rcpt.ReceiptID = rcpt.ReceiptHash
-	if rcpt.Status != "consumed" || rcpt.ReceiptHash == "" || rcpt.ReceiptSignature == "" {
-		t.Fatalf("invalid signed receipt: %+v (%s)", rcpt, rcptRaw)
+	_ = json.Unmarshal(directRcptRaw, &directRcpt)
+	if directRcpt.Status != "consumed" || directRcpt.ReceiptHash == "" || directRcpt.ReceiptSignature == "" {
+		t.Fatalf("invalid signed receipt: %+v (%s)", directRcpt, directRcptRaw)
+	}
+	if code, body := doHostJSON(t, app, http.MethodPost, "/v1/flow/runs", "solar-acme", "u-acme", "flow-pto-smuggle", map[string]any{
+		"workflow":            wfAcme.ID,
+		"stage":               "pto",
+		"opportunity_id":      "opp-1",
+		"action":              "solar.lead_to_pto.pto",
+		"approval_receipt_id": directRcpt.ReceiptHash,
+	}); code != http.StatusForbidden {
+		t.Fatalf("client-supplied approval_receipt_id smuggling = %d %s, want 403", code, body)
 	}
 
+	// 3b. Authoritative PTO execution: POST /v1/flow/runs consumes aprPTO via real
+	//     apps/auto peer plane, mints server approval_receipt_id, and records
+	//     durable POST /v1/task/projects/SOLAR/issues checkpoint with that receipt.
+	ptoDigest := flow.ComputeExecutionDigest(
+		wfAcme.ID, rawAcmeWF, "", "", nil,
+		"pto", "opp-1", "", "solar.lead_to_pto.pto", "", "",
+	)
+	aprPTO := seedApproval("solar-acme", wfAcme.ID, "pto", "opp-1", "solar.lead_to_pto.pto", "rep@acme.test", "owner@acme.test", ptoDigest, soon)
 	code, ptoRunRaw := doHostJSON(t, app, http.MethodPost, "/v1/flow/runs", "solar-acme", "u-acme", "flow-pto-1", map[string]any{
 		"workflow":             wfAcme.ID,
 		"stage":                "pto",
 		"opportunity_id":       "opp-1",
+		"action":               "solar.lead_to_pto.pto",
 		"approval_id":          aprPTO,
-		"approval_receipt_id":  rcpt.ReceiptID,
-		"payload_hash":         ptoDigest,
 		"idempotency_key":      "stage-pto-1",
 		"flow_idempotency_key": "flow-pto-1",
 	})
 	if code != http.StatusOK || up.runs.Load() != 2 {
 		t.Fatalf("pto flow run = %d %s runs=%d", code, ptoRunRaw, up.runs.Load())
+	}
+	var rcpt struct {
+		ReceiptID string `json:"approval_receipt_id"`
+	}
+	_ = json.Unmarshal(ptoRunRaw, &rcpt)
+	if rcpt.ReceiptID == "" {
+		t.Fatalf("pto flow run missing server-minted approval_receipt_id: %s", ptoRunRaw)
 	}
 
 	code, chkRaw := doHostJSON(t, app, http.MethodPost, "/v1/task/projects/SOLAR/issues", "solar-acme", "u-acme", "task-pto-1", map[string]any{

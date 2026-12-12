@@ -25,7 +25,13 @@ const defaultFlowApprovalAction = "flow.run"
 // stageTarget builds the canonical approval target string for a workflow stage
 // and optional object binding.
 func stageTarget(workflowID, stage string, obj *flowObject, opportunityID string) string {
-	base := "flows/" + workflowID + "/stages/" + stage
+	stage = strings.TrimSpace(stage)
+	base := "flows/" + workflowID
+	if stage != "" {
+		base += "/stages/" + stage
+	} else {
+		base += "/run"
+	}
 	if obj != nil && strings.TrimSpace(obj.Type) != "" && strings.TrimSpace(obj.ID) != "" {
 		return base + "/objects/" + strings.TrimSpace(obj.Type) + "/" + strings.TrimSpace(obj.ID)
 	}
@@ -35,19 +41,58 @@ func stageTarget(workflowID, stage string, obj *flowObject, opportunityID string
 	return base
 }
 
-// stageRequiresApproval inspects the workflow's data document for a
-// server-declared `gated_stages` list and reports whether stage requires an
-// authoritative server approval.
-func stageRequiresApproval(raw json.RawMessage, stage string) bool {
+type workflowApprovalPolicy struct {
+	requiresApproval bool
+	gatedStages      []string
+	versionDigest    string
+}
+
+func (p workflowApprovalPolicy) stageIsGated(stage string) bool {
 	stage = strings.TrimSpace(stage)
-	if stage == "" || len(raw) == 0 {
+	if stage == "" {
 		return false
+	}
+	for _, s := range p.gatedStages {
+		if strings.TrimSpace(s) == stage {
+			return true
+		}
+	}
+	return false
+}
+
+// canonicalJSONValue parses raw JSON and re-encodes it with deterministic key
+// ordering (Go's encoding/json sorts map keys). Invalid or empty JSON falls back
+// to trimmed raw bytes.
+func canonicalJSONValue(raw json.RawMessage) json.RawMessage {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	var v any
+	if err := json.Unmarshal(trimmed, &v); err != nil {
+		return trimmed
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return trimmed
+	}
+	return b
+}
+
+// inspectWorkflowPolicy extracts the server-side approval policy and canonical
+// version digest from the owned workflow record.
+func inspectWorkflowPolicy(raw json.RawMessage) workflowApprovalPolicy {
+	var pol workflowApprovalPolicy
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return pol
 	}
 	var rec struct {
-		Data json.RawMessage `json:"data"`
+		Version   json.RawMessage `json:"version"`
+		UpdatedAt json.RawMessage `json:"updated_at"`
+		Data      json.RawMessage `json:"data"`
 	}
-	if json.Unmarshal(raw, &rec) != nil || len(rec.Data) == 0 {
-		return false
+	if json.Unmarshal(raw, &rec) != nil {
+		return pol
 	}
 	dataBytes := bytes.TrimSpace(rec.Data)
 	if len(dataBytes) > 0 && dataBytes[0] == '"' {
@@ -56,54 +101,111 @@ func stageRequiresApproval(raw json.RawMessage, stage string) bool {
 			dataBytes = bytes.TrimSpace([]byte(unquoted))
 		}
 	}
-	var meta struct {
-		GatedStages []string `json:"gated_stages"`
-	}
-	if json.Unmarshal(dataBytes, &meta) != nil {
-		return false
-	}
-	for _, s := range meta.GatedStages {
-		if strings.TrimSpace(s) == stage {
-			return true
+	if len(dataBytes) > 0 {
+		var meta struct {
+			RequiresApproval bool     `json:"requires_approval"`
+			GatedStages      []string `json:"gated_stages"`
+		}
+		if json.Unmarshal(dataBytes, &meta) == nil {
+			pol.requiresApproval = meta.RequiresApproval
+			for _, s := range meta.GatedStages {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					pol.gatedStages = append(pol.gatedStages, trimmed)
+				}
+			}
 		}
 	}
-	return false
+	vb, _ := json.Marshal(struct {
+		Version   json.RawMessage `json:"version,omitempty"`
+		UpdatedAt json.RawMessage `json:"updated_at,omitempty"`
+		Data      json.RawMessage `json:"data,omitempty"`
+	}{
+		Version:   canonicalJSONValue(rec.Version),
+		UpdatedAt: canonicalJSONValue(rec.UpdatedAt),
+		Data:      canonicalJSONValue(dataBytes),
+	})
+	sum := sha256.Sum256(vb)
+	pol.versionDigest = hex.EncodeToString(sum[:])
+	return pol
+}
+
+// stageRequiresApproval inspects the workflow's data document for a
+// server-declared `requires_approval` flag or `gated_stages` list and reports
+// whether stage requires an authoritative server approval.
+func stageRequiresApproval(raw json.RawMessage, stage string) bool {
+	pol := inspectWorkflowPolicy(raw)
+	return pol.requiresApproval || pol.stageIsGated(stage)
+}
+
+// ComputeExecutionDigest computes the authoritative server execution digest
+// bound to workflow identity, workflow version/definition, canonical tweaks,
+// input, session, stage, effective action, canonical target, and object binding.
+func ComputeExecutionDigest(
+	workflowID string,
+	workflowRaw json.RawMessage,
+	input, session string,
+	tweaks json.RawMessage,
+	stage, opportunityID, personID, action, objType, objID string,
+) string {
+	var obj *flowObject
+	if strings.TrimSpace(objType) != "" || strings.TrimSpace(objID) != "" {
+		obj = &flowObject{Type: strings.TrimSpace(objType), ID: strings.TrimSpace(objID)}
+	}
+	return flowRunPayloadDigest(workflowID, workflowRaw, &flowRun{
+		Input:         input,
+		Session:       session,
+		Tweaks:        tweaks,
+		Stage:         stage,
+		OpportunityID: opportunityID,
+		PersonID:      personID,
+		Action:        action,
+		Object:        obj,
+	})
 }
 
 // flowRunPayloadDigest is the sha256 of the canonical JSON of what a run executes:
-// the workflow and every field that shapes the execution. It is the one digest the
-// run is bound by — the idempotency ledger refuses a reused key with another digest
-// (409), and an approval is consumed against it, so an approval releases exactly the
-// run the approver saw and nothing else. The server computes it; a caller never
-// supplies a hash.
-func flowRunPayloadDigest(workflowID string, in *flowRun) string {
+// the workflow, its version/definition digest, and every parameter that shapes
+// execution (input, session, canonical tweaks, stage, effective action, target,
+// and business object). The server computes it; a caller never supplies a hash.
+func flowRunPayloadDigest(workflowID string, workflowRaw json.RawMessage, in *flowRun) string {
 	objType, objID := "", ""
 	if in.Object != nil {
 		objType = strings.TrimSpace(in.Object.Type)
 		objID = strings.TrimSpace(in.Object.ID)
 	}
+	stage := strings.TrimSpace(in.Stage)
+	oppID := strings.TrimSpace(in.OpportunityID)
+	effAction := strings.TrimSpace(in.Action)
+	if effAction == "" {
+		effAction = defaultFlowApprovalAction
+	}
+	pol := inspectWorkflowPolicy(workflowRaw)
 	b, _ := json.Marshal(struct {
-		Workflow      string          `json:"workflow"`
-		Input         string          `json:"input"`
-		Session       string          `json:"session"`
-		Tweaks        json.RawMessage `json:"tweaks,omitempty"`
-		Stage         string          `json:"stage"`
-		OpportunityID string          `json:"opportunity_id"`
-		PersonID      string          `json:"person_id"`
-		Action        string          `json:"action"`
-		ObjectType    string          `json:"object_type"`
-		ObjectID      string          `json:"object_id"`
+		Workflow        string          `json:"workflow"`
+		WorkflowVersion string          `json:"workflow_version,omitempty"`
+		Input           string          `json:"input"`
+		Session         string          `json:"session"`
+		Tweaks          json.RawMessage `json:"tweaks,omitempty"`
+		Stage           string          `json:"stage"`
+		OpportunityID   string          `json:"opportunity_id"`
+		PersonID        string          `json:"person_id"`
+		Action          string          `json:"action"`
+		Target          string          `json:"target"`
+		ObjectType      string          `json:"object_type"`
+		ObjectID        string          `json:"object_id"`
 	}{
-		Workflow:      workflowID,
-		Input:         in.Input,
-		Session:       strings.TrimSpace(in.Session),
-		Tweaks:        bytes.TrimSpace(in.Tweaks),
-		Stage:         strings.TrimSpace(in.Stage),
-		OpportunityID: strings.TrimSpace(in.OpportunityID),
-		PersonID:      strings.TrimSpace(in.PersonID),
-		Action:        strings.TrimSpace(in.Action),
-		ObjectType:    objType,
-		ObjectID:      objID,
+		Workflow:        workflowID,
+		WorkflowVersion: pol.versionDigest,
+		Input:           in.Input,
+		Session:         strings.TrimSpace(in.Session),
+		Tweaks:          canonicalJSONValue(in.Tweaks),
+		Stage:           stage,
+		OpportunityID:   oppID,
+		PersonID:        strings.TrimSpace(in.PersonID),
+		Action:          effAction,
+		Target:          stageTarget(workflowID, stage, in.Object, oppID),
+		ObjectType:      objType,
+		ObjectID:        objID,
 	})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
@@ -205,7 +307,11 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 	// A receipt exists only once apps/auto has consumed the approval below; the
 	// request carries none.
 	approvalReceiptID := ""
-	requiresApproval := stageRequiresApproval(raw, stage)
+	policy := inspectWorkflowPolicy(raw)
+	if stage == "" && len(policy.gatedStages) > 0 {
+		return nil, zip.ErrForbidden("approval_stage_required: workflow declares gated stages; stage cannot be omitted")
+	}
+	requiresApproval := policy.requiresApproval || policy.stageIsGated(stage)
 	needsLedger := stage != "" || approvalID != "" || idemKey != "" || requiresApproval
 
 	var st *flowStore
@@ -222,7 +328,7 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 	// 1. Idempotency claim BEFORE stage reservation or approval consumption.
 	//    Replaying the same key + same payload returns the persisted response;
 	//    same key + different payload fails closed with 409 Conflict.
-	digest := flowRunPayloadDigest(id, in)
+	digest := flowRunPayloadDigest(id, raw, in)
 	if st != nil && idemKey != "" {
 		claim, cerr := st.ClaimIdempotency(ctx, org, idemKey, id, stage, digest)
 		if cerr != nil {
@@ -234,19 +340,27 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 		case claim.replayed:
 			return &flowResult{raw: json.RawMessage(claim.responseJSON)}, nil
 		case claim.conflictInFlight:
+			// Crash-recovery check: if the previous process completed the stage
+			// run durably and crashed before calling SettleIdempotency, recover
+			// and settle the persisted response without re-executing effects.
+			if recID, recResp, ok, rerr := st.FindSettledRunByIdemKey(ctx, org, id, idemKey); rerr == nil && ok {
+				_ = st.SettleIdempotency(ctx, org, idemKey, recID, recResp)
+				return &flowResult{raw: json.RawMessage(recResp)}, nil
+			}
 			return nil, zip.ErrConflict("run_in_progress: a flow run with this Idempotency-Key is already executing")
 		}
 	}
 
 	settled := false
+	approvalSpent := false
 	releaseIdem := func() {
-		if !settled && st != nil && idemKey != "" {
+		if !settled && !approvalSpent && st != nil && idemKey != "" {
 			st.ReleaseIdempotency(ctx, org, idemKey)
 		}
 	}
 	defer releaseIdem()
 
-	// 2. Enforce one active/completed run per (org, workflow, stage) atomically.
+	// 2. Enforce one active/completed run per (org, workflow, opportunity/object, stage) atomically.
 	runID := mint.ID("run")
 	stageReserved := false
 	objType, objID := "", ""
@@ -266,7 +380,6 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 	if stageKey == "" {
 		stageKey = idemKey
 	}
-
 	if st != nil && stage != "" {
 		won, rerr := st.ReserveStageRun(ctx, durableFlowRun{
 			ID:                 runID,
@@ -300,14 +413,15 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 		}
 	}
 
-	// 3. Gated-stage enforcement: a gated stage runs only through an approval that
-	//    apps/auto consumes here, as the IAM caller, bound to this run's digest.
+	// 3. Gated-stage enforcement: a gated stage (or requires_approval workflow)
+	//    runs only through an approval that apps/auto consumes here, as the
+	//    IAM caller, bound to this run's server-computed ExecutionDigest.
 	if requiresApproval && approvalID == "" {
 		releaseStage()
 		return nil, zip.ErrForbidden("approval_unknown: gated workflow stage requires a server-authoritative approval")
 	}
 	if approvalID != "" {
-		if stage == "" {
+		if stage == "" && !policy.requiresApproval {
 			releaseStage()
 			return nil, zip.ErrBadRequest("stage is required when consuming an approval on a flow run")
 		}
@@ -335,15 +449,24 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 		if receipt != nil {
 			approvalReceiptID = receipt.ReceiptID
 		}
+		approvalSpent = true
+		// Durably record the consumed approval receipt BEFORE dispatching
+		// external effects so a crash mid-execution never loses the audit link.
+		if st != nil && stageReserved && approvalReceiptID != "" {
+			if perr := st.RecordApprovalConsumed(ctx, org, runID, approvalReceiptID); perr != nil {
+				return nil, zip.Errorf(http.StatusInternalServerError, "flow: persist consumed approval receipt: %v", perr)
+			}
+		}
 	}
 
 	// 4. Execute workflow (unified Go DAG or legacy upstream).
 	res, runErr := o.executeOwned(ctx, org, id, raw, in)
 	if runErr != nil {
-		// If approval was not yet spent or execution failed, release uncommitted stage
-		// reservation only when no approval was consumed; if an approval WAS consumed,
-		// record failed status so the stage and approval remain auditable.
-		if approvalReceiptID == "" {
+		// If approval was not yet spent, release uncommitted stage reservation.
+		// If an approval WAS consumed, record failed status with its receipt so
+		// the spent approval and failure remain auditable and cannot silently
+		// release the idempotency row for duplicate dispatch.
+		if !approvalSpent {
 			releaseStage()
 		} else if stageReserved && st != nil {
 			_ = st.CompleteStageRun(ctx, org, runID, runStatusFailed, approvalReceiptID, "")

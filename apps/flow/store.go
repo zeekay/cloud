@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS flow_runs (
   updated_at           BIGINT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_flow_runs_stage
-  ON flow_runs(org, workflow_id, stage)
+  ON flow_runs(org, workflow_id, opportunity_id, object_type, object_id, stage)
   WHERE stage <> '' AND status IN ('running', 'succeeded', 'completed');
 CREATE INDEX IF NOT EXISTS ix_flow_runs_org_wf
   ON flow_runs(org, workflow_id, created_at);
@@ -97,6 +97,22 @@ CREATE TABLE IF NOT EXISTS flow_idempotency (
 `
 		if _, err := tx.ExecContext(ctx, ddl); err != nil {
 			return fmt.Errorf("flow migrate: %w", err)
+		}
+		// Upgrade legacy 3-column ux_flow_runs_stage(org, workflow_id, stage) in-place
+		// so reusable workflow templates never collide across distinct opportunities/objects.
+		var idxDef string
+		if d.Postgres() {
+			_ = tx.QueryRowContext(ctx, `SELECT COALESCE(indexdef, '') FROM pg_indexes WHERE indexname = 'ux_flow_runs_stage' AND schemaname = current_schema()`).Scan(&idxDef)
+		} else {
+			_ = tx.QueryRowContext(ctx, `SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'index' AND name = 'ux_flow_runs_stage'`).Scan(&idxDef)
+		}
+		if idxDef != "" && !strings.Contains(idxDef, "opportunity_id") {
+			if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS ux_flow_runs_stage`); err != nil {
+				return fmt.Errorf("flow migrate drop legacy stage index: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS ux_flow_runs_stage ON flow_runs(org, workflow_id, opportunity_id, object_type, object_id, stage) WHERE stage <> '' AND status IN ('running', 'succeeded', 'completed')`); err != nil {
+				return fmt.Errorf("flow migrate recreate stage index: %w", err)
+			}
 		}
 		return nil
 	})
@@ -228,6 +244,41 @@ func (s *flowStore) CompleteStageRun(ctx context.Context, org, runID, status, ap
 		`UPDATE flow_runs SET status=$1, approval_receipt_id=$2, response_json=$3, updated_at=$4 WHERE org=$5 AND id=$6`,
 		status, approvalReceiptID, responseJSON, time.Now().UnixMilli(), org, runID)
 	return err
+}
+
+// RecordApprovalConsumed durably persists the minted apps/auto approval receipt
+// on the running stage row BEFORE external workflow effects are dispatched.
+func (s *flowStore) RecordApprovalConsumed(ctx context.Context, org, runID, approvalReceiptID string) error {
+	if err := dialect.Text(org, runID, approvalReceiptID); err != nil {
+		return fmt.Errorf("record approval consumed: %w", err)
+	}
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE flow_runs SET approval_receipt_id=$1, updated_at=$2 WHERE org=$3 AND id=$4`,
+		approvalReceiptID, time.Now().UnixMilli(), org, runID)
+	return err
+}
+
+// FindSettledRunByIdemKey looks up a completed/succeeded durable run matching
+// (org, workflowID, idemKey) so crash recovery between CompleteStageRun and
+// SettleIdempotency returns the exact persisted response without re-execution.
+func (s *flowStore) FindSettledRunByIdemKey(ctx context.Context, org, workflowID, idemKey string) (string, string, bool, error) {
+	if idemKey == "" {
+		return "", "", false, nil
+	}
+	var runID, resp string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, response_json FROM flow_runs
+WHERE org=$1 AND workflow_id=$2 AND (flow_idempotency_key=$3 OR idempotency_key=$3)
+  AND status IN ($4, $5) AND response_json <> ''
+ORDER BY created_at DESC LIMIT 1`,
+		org, workflowID, idemKey, runStatusSucceeded, runStatusCompleted).Scan(&runID, &resp)
+	if err == sql.ErrNoRows {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, fmt.Errorf("find settled run: %w", err)
+	}
+	return runID, resp, true, nil
 }
 
 func (s *flowStore) ReleaseStageRun(ctx context.Context, org, runID string) {
