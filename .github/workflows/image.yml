@@ -73,6 +73,9 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           set -euo pipefail
+          GOTMPDIR=$(mktemp -d /var/tmp/cloud-gotmp.XXXXXX)
+          export GOTMPDIR
+          trap 'rm -rf "$GOTMPDIR"' EXIT
           go build ./...
           go vet ./...
 
