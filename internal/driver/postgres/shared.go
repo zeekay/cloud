@@ -46,9 +46,9 @@ const (
 	// retained by a shared PostgreSQL pool. Clamped to Budget().
 	MaxIdleEnv = "CLOUD_SQL_MAX_IDLE"
 
-	// defaultSharedMaxIdle keeps idle backends tightly bounded per pod (<=6)
+	// defaultSharedMaxIdle keeps idle backends tightly bounded per pod (<=4)
 	// while absorbing burst concurrency without TCP/TLS fork churn.
-	defaultSharedMaxIdle = 6
+	defaultSharedMaxIdle = 4
 
 	// pluginSharedMaxIdle keeps at most 1 warm physical backend inside an active
 	// plugin child process so hot plugins reuse connections instead of forking a
@@ -429,15 +429,18 @@ func (c *schemaConn) CheckNamedValue(nv *driver.NamedValue) error {
 	return c.slot.CheckNamedValue(nv)
 }
 
+// IsValid always returns false so database/sql never caches a schemaConn in a
+// per-schema facade's freeConn list—even when a downstream engine (such as
+// hanzo.ai/base or hanzo.ai/commerce) calls SetMaxIdleConns(N > 0) on the
+// facade. database/sql invokes IsValid exclusively in putConn; returning false
+// causes putConn to call Close() immediately, resetting search_path = '' and
+// returning the warm, clean physical *sql.Conn and ormpool.Lease to server.shared.
 func (c *schemaConn) IsValid() bool {
-	if c.closed.Load() || c.dirty.Load() || c.inTx.Load() || c.pgx.IsClosed() {
-		return false
-	}
-	return c.pgx.PgConn().TxStatus() == 'I'
+	return false
 }
 
 func (c *schemaConn) ResetSession(ctx context.Context) error {
-	if !c.IsValid() {
+	if c.closed.Load() || c.dirty.Load() || c.inTx.Load() || c.pgx.IsClosed() || c.pgx.PgConn().TxStatus() != 'I' {
 		return driver.ErrBadConn
 	}
 	return c.slot.ResetSession(ctx)

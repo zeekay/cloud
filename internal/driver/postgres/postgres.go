@@ -226,7 +226,14 @@ func dial(dsn string) (*server, error) {
 	if env.Or("CLOUD_ENV", "") == "" {
 		return nil, errors.New("CLOUD_ENV is not set: a database is bound to the deployment that first opens it, and one bound to an unnamed environment is bound to every copy of this manifest")
 	}
-	s := &server{cfg: cfg, admin: pool(cfg, ""), mover: make(chan struct{}, 1)}
+	admin := pool(cfg, "")
+	if isPluginSubprocess() {
+		admin.SetMaxIdleConns(0)
+		admin.SetConnMaxIdleTime(pluginSharedIdleFor)
+	} else {
+		admin.SetConnMaxIdleTime(sharedIdleFor)
+	}
+	s := &server{cfg: cfg, admin: admin, mover: make(chan struct{}, 1)}
 	// Reaching the server is the part that can hang on a blackholed address, and it has
 	// the short bound; what is done once it answers is a few statements, and a server
 	// that is slow because it is busy is given the time to do them.
@@ -473,6 +480,8 @@ func Locks() (*sql.DB, error) {
 	s.locks.once.Do(func() {
 		s.locks.db = pool(s.cfg, "")
 		s.locks.db.SetMaxOpenConns(lockMax)
+		s.locks.db.SetMaxIdleConns(0)
+		s.locks.db.SetConnMaxIdleTime(pluginSharedIdleFor)
 	})
 	return s.locks.db, nil
 }

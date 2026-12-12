@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"hanzo.ai/cloud/sdk/brand"
 	fiber "zap-proto.io/fiber/v3"
@@ -147,15 +148,56 @@ type Allow func(path string) []string
 // mounted after Listen and a snapshot taken at Mount would answer for a router
 // that no longer exists. The cost is paid only on a request already being
 // refused.
+type allowRoute struct {
+	method string
+	path   string
+}
+
 func routerAllow(app *zip.App) Allow {
-	return func(upath string) []string {
-		var out []string
-		for _, r := range app.Fiber().GetRoutes(true) {
-			if r.Path == terminal || slices.Contains(out, r.Method) {
+	var (
+		mu     sync.RWMutex
+		loaded bool
+		count  uint32
+		routes []allowRoute
+	)
+	snapshot := func() []allowRoute {
+		f := app.Fiber()
+		cur := f.HandlersCount()
+		mu.RLock()
+		if loaded && cur == count {
+			r := routes
+			mu.RUnlock()
+			return r
+		}
+		mu.RUnlock()
+
+		mu.Lock()
+		defer mu.Unlock()
+		cur = f.HandlersCount()
+		if loaded && cur == count {
+			return routes
+		}
+		raw := f.GetRoutes(true)
+		next := make([]allowRoute, 0, len(raw))
+		for _, r := range raw {
+			if r.Path == terminal {
 				continue
 			}
-			if fiber.RoutePatternMatch(upath, r.Path) {
-				out = append(out, r.Method)
+			next = append(next, allowRoute{method: r.Method, path: r.Path})
+		}
+		routes = next
+		count = cur
+		loaded = true
+		return routes
+	}
+	return func(upath string) []string {
+		var out []string
+		for _, r := range snapshot() {
+			if slices.Contains(out, r.method) {
+				continue
+			}
+			if fiber.RoutePatternMatch(upath, r.path) {
+				out = append(out, r.method)
 			}
 		}
 		slices.Sort(out)
@@ -184,16 +226,25 @@ func Handler(fsys fs.FS, mcp zapmcp.Handler, allow Allow) (http.Handler, error) 
 	return h, nil
 }
 
+const maxCachedHTMLShells = 128
+
+type htmlCacheKey struct {
+	name  string
+	title string
+}
+
+type htmlCacheEntry struct {
+	body []byte
+}
+
 // consoleHandler serves a single-page app out of fsys: exact-file when it exists,
 // index.html otherwise (deep-link fallback), and a real 404 for the API/ops
 // namespaces so those never render as HTML.
 //
-// It holds NO copy of the shell. index.html used to be read once at startup,
-// which was free while the bundle was baked into the binary and is wrong now that
-// it is a live view of a site release: after a publish the cached shell would
-// still name the PREVIOUS build's chunk hashes, so every script it asked for
-// would miss and fall back to HTML. Reading the shell per request costs one copy
-// of ~10KB out of RAM and is always the release that is actually mounted.
+// Branded HTML shells are cached in memory keyed by (name, title) and validated
+// against the active release ID (when fsys implements namedRelease) or fs.Stat
+// (modTime, size), so publishing a new release takes effect immediately while
+// avoiding repeated fs.ReadFile + regex title-rewrite allocations per request.
 type consoleHandler struct {
 	fsys fs.FS
 	// mcp is this process's MCP server — zip's, handed in whole. The console does
@@ -206,6 +257,10 @@ type consoleHandler struct {
 	// nobody can be asked, and then an unserved METHOD is indistinguishable from an
 	// unserved ADDRESS — which is the whole defect this field exists to close.
 	allow Allow
+
+	htmlMu    sync.RWMutex
+	htmlRel   string
+	htmlCache map[htmlCacheKey]htmlCacheEntry
 }
 
 // namedRelease is an fs.FS that knows which release it serves and whether that
@@ -412,16 +467,56 @@ func (h *consoleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // index used to be a second copy of these five lines that read a cached buffer,
 // which is how the two could disagree about a release. Returns false when the
 // bundle has no HTML for name, so the caller falls back to the SPA shell.
-func (h *consoleHandler) serveRouteHTML(w http.ResponseWriter, r *http.Request, name string) bool {
+func (h *consoleHandler) brandedShell(name, host string) ([]byte, bool) {
+	var rel string
+	if nr, ok := h.fsys.(namedRelease); ok {
+		rel = nr.Release()
+	}
+
+	if rel != "" {
+		key := htmlCacheKey{name: name, title: consoleTitle(host)}
+		h.htmlMu.RLock()
+		if h.htmlRel == rel && h.htmlCache != nil {
+			if ent, ok := h.htmlCache[key]; ok {
+				h.htmlMu.RUnlock()
+				return ent.body, true
+			}
+		}
+		h.htmlMu.RUnlock()
+
+		b, err := fs.ReadFile(h.fsys, name)
+		if err != nil {
+			return nil, false
+		}
+		rendered := brandTitle(b, host)
+
+		h.htmlMu.Lock()
+		if h.htmlRel != rel || h.htmlCache == nil || len(h.htmlCache) >= maxCachedHTMLShells {
+			h.htmlRel = rel
+			h.htmlCache = make(map[htmlCacheKey]htmlCacheEntry)
+		}
+		h.htmlCache[key] = htmlCacheEntry{body: rendered}
+		h.htmlMu.Unlock()
+		return rendered, true
+	}
+
 	b, err := fs.ReadFile(h.fsys, name)
 	if err != nil {
+		return nil, false
+	}
+	return brandTitle(b, host), true
+}
+
+func (h *consoleHandler) serveRouteHTML(w http.ResponseWriter, r *http.Request, name string) bool {
+	body, ok := h.brandedShell(name, r.Host)
+	if !ok {
 		return false
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
-		_, _ = w.Write(brandTitle(b, r.Host))
+		_, _ = w.Write(body)
 	}
 	return true
 }

@@ -51,3 +51,10 @@ func TestPluginSubprocessIdleCap(t *testing.T) {
 		t.Fatalf("plugin sharedMaxIdle() with CLOUD_SQL_MAX_IDLE=0 = %d, want 0", got)
 	}
 }
+
+func TestSchemaConnIsValidAlwaysFalse(t *testing.T) {
+	sc := &schemaConn{}
+	if sc.IsValid() {
+		t.Fatal("schemaConn.IsValid() must always return false so database/sql returns physical connections to server.shared immediately even if callers set MaxIdleConns > 0")
+	}
+}

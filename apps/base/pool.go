@@ -36,8 +36,8 @@ import (
 // (no in-flight request) apps are ever closed, so eviction can never yank an app
 // out from under a live request.
 const (
-	defaultMaxApps = 64
-	defaultIdleTTL = 10 * time.Minute
+	defaultMaxApps = 32
+	defaultIdleTTL = 5 * time.Minute
 )
 
 // pool is the per-org Base app manager: ONE Base app per org
@@ -59,6 +59,10 @@ type pool struct {
 	m       map[string]*appEntry // segment → entry
 	opening map[string]*opening  // segment → the open in flight
 	lru     *list.List           // *appEntry, front = most-recently-used, back = LRU
+
+	sweepOnce sync.Once
+	stopOnce  sync.Once
+	done      chan struct{}
 
 	// changes carries every record write of the pooled Bases onto the bus; nil
 	// publishes nothing.
@@ -88,6 +92,7 @@ func newPool(root string, deps cloud.Deps, log luxlog.Logger) *pool {
 		m:         make(map[string]*appEntry),
 		opening:   make(map[string]*opening),
 		lru:       list.New(),
+		done:      make(chan struct{}),
 	}
 }
 
@@ -154,9 +159,37 @@ func (p *pool) end(seg string, o *opening, e *appEntry, err error) {
 		e.lastUsed = time.Now()
 		e.el = p.lru.PushFront(e)
 		p.m[seg] = e
+		p.startIdleSweeperLocked()
 	}
 	o.err = err
 	close(o.done)
+}
+
+// startIdleSweeperLocked lazily starts one periodic sweeper goroutine once at
+// least one Base app has been pooled, draining idle Base apps (and their
+// underlying *sql.DB connectionOpener goroutines) even when no new traffic
+// arrives. Caller holds p.mu.
+func (p *pool) startIdleSweeperLocked() {
+	if p.idleTTL <= 0 || p.done == nil {
+		return
+	}
+	every := min(max(p.idleTTL/2, 10*time.Millisecond), time.Minute)
+	p.sweepOnce.Do(func() {
+		go func() {
+			t := time.NewTicker(every)
+			defer t.Stop()
+			for {
+				select {
+				case <-p.done:
+					return
+				case <-t.C:
+					p.mu.Lock()
+					p.sweepIdleLocked(time.Now())
+					p.mu.Unlock()
+				}
+			}
+		}()
+	})
 }
 
 // get returns the org's pooled app, opening it if it is not, and pins it when pin
@@ -375,6 +408,9 @@ func (p *pool) closeEntryLocked(e *appEntry) {
 // closeAll closes every open per-org app and clears the pool. Idempotent. Called
 // at shutdown, so it closes even pinned entries (no request survives shutdown).
 func (p *pool) closeAll() error {
+	if p.done != nil {
+		p.stopOnce.Do(func() { close(p.done) })
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var firstErr error

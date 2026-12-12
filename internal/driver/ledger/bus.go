@@ -200,8 +200,9 @@ func signed(m jetstream.Msg) bool {
 // process that owns the books runs it; logf reports what it could not post.
 func (c *books) Drain(ctx context.Context, logf func(msg string, kv ...any)) {
 	const (
-		minBackoff = 2 * time.Second
-		maxBackoff = 30 * time.Second
+		minBackoff  = 2 * time.Second
+		maxBackoff  = 5 * time.Minute
+		logInterval = time.Minute
 	)
 	backoff := minBackoff
 	var lastLog time.Time
@@ -214,7 +215,7 @@ func (c *books) Drain(ctx context.Context, logf func(msg string, kv ...any)) {
 				backoff = minBackoff
 			}
 			now := time.Now()
-			if now.Sub(lastLog) >= time.Second {
+			if lastLog.IsZero() || now.Sub(lastLog) >= logInterval {
 				logf("metering: the usage drain stopped, starting again",
 					"err", err, "retry_in", backoff.String(), "suppressed", suppressed)
 				lastLog = now
@@ -224,6 +225,8 @@ func (c *books) Drain(ctx context.Context, logf func(msg string, kv ...any)) {
 			}
 		} else {
 			backoff = minBackoff
+			lastLog = time.Time{}
+			suppressed = 0
 		}
 		jitterRange := max(backoff/5, time.Millisecond)
 		jitter := time.Duration(time.Now().UnixNano()%int64(jitterRange)) - jitterRange/2
