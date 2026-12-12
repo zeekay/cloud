@@ -32,15 +32,33 @@ ENV GOTOOLCHAIN=auto \
     GOWORK=off \
     GOPROXY=https://proxy.golang.org,direct \
     GOSUMDB=sum.golang.org \
-    GONOSUMDB=github.com/luxfi/*,github.com/zap-proto/*,zap-proto.io/*,github.com/hanzoai/*,hanzo.ai/*,github.com/hanzozt/* \
+    GONOSUMDB=github.com/zap-proto/*,zap-proto.io/*,github.com/hanzoai/*,hanzo.ai/*,github.com/hanzozt/* \
     GOFLAGS=-mod=readonly \
     CGO_ENABLED=0
 
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN apk add --no-cache git && \
-    for org in luxfi zap-proto hanzoai hanzozt; do git config --global url."https://forge.hanzo.ai/${org}/".insteadOf "https://github.com/${org}/"; done
+RUN apk add --no-cache git
+# These luxfi repos are private on GitHub and public on the forge; the module proxy
+# does not serve their tags. Each is routed to the forge for this one command, by
+# process environment: no credential, no global or system git config, no layer
+# state. Enumerated from go.mod by probing each module with an empty environment.
+# A module added later that is private on GitHub fails here with "could not read
+# Username" and is added to this list. They are in sum.golang.org, so luxfi is not
+# in GONOSUMDB.
 RUN --mount=type=cache,id=cloud-gomod,target=/go/pkg/mod \
+    GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=11 \
+    GIT_CONFIG_KEY_0=url.https://forge.hanzo.ai/luxfi/consensus.insteadOf GIT_CONFIG_VALUE_0=https://github.com/luxfi/consensus \
+    GIT_CONFIG_KEY_1=url.https://forge.hanzo.ai/luxfi/corona.insteadOf GIT_CONFIG_VALUE_1=https://github.com/luxfi/corona \
+    GIT_CONFIG_KEY_2=url.https://forge.hanzo.ai/luxfi/crypto.insteadOf GIT_CONFIG_VALUE_2=https://github.com/luxfi/crypto \
+    GIT_CONFIG_KEY_3=url.https://forge.hanzo.ai/luxfi/dkg.insteadOf GIT_CONFIG_VALUE_3=https://github.com/luxfi/dkg \
+    GIT_CONFIG_KEY_4=url.https://forge.hanzo.ai/luxfi/kms.insteadOf GIT_CONFIG_VALUE_4=https://github.com/luxfi/kms \
+    GIT_CONFIG_KEY_5=url.https://forge.hanzo.ai/luxfi/lattice.insteadOf GIT_CONFIG_VALUE_5=https://github.com/luxfi/lattice \
+    GIT_CONFIG_KEY_6=url.https://forge.hanzo.ai/luxfi/magnetar.insteadOf GIT_CONFIG_VALUE_6=https://github.com/luxfi/magnetar \
+    GIT_CONFIG_KEY_7=url.https://forge.hanzo.ai/luxfi/math.insteadOf GIT_CONFIG_VALUE_7=https://github.com/luxfi/math \
+    GIT_CONFIG_KEY_8=url.https://forge.hanzo.ai/luxfi/mlwe.insteadOf GIT_CONFIG_VALUE_8=https://github.com/luxfi/mlwe \
+    GIT_CONFIG_KEY_9=url.https://forge.hanzo.ai/luxfi/pulsar.insteadOf GIT_CONFIG_VALUE_9=https://github.com/luxfi/pulsar \
+    GIT_CONFIG_KEY_10=url.https://forge.hanzo.ai/luxfi/threshold.insteadOf GIT_CONFIG_VALUE_10=https://github.com/luxfi/threshold \
     go mod download
 
 COPY . .
