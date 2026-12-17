@@ -229,10 +229,11 @@ func tokenExpiry(tok string) (time.Time, bool) {
 }
 
 // superOf is whether the caller is a SuperAdmin acting as itself: the boundary's own
-// verdict (IAM owner == "admin", the bit it writes after deleting any a client sent), and
-// only while the request acts in the caller's home org. A SuperAdmin who selected another
-// org acts as a member of that org and carries no more than a member does. Nothing a
-// child or a header says reaches it.
+// verdict (IAM owner == "admin", the bit it writes after deleting any a client sent), for
+// a person's token, with no operator behind it, and only while the request acts in the
+// caller's home org. A SuperAdmin who selected another org, or acts as another person,
+// carries no more than that org's member does. Nothing a child or a header says reaches it.
 func superOf(c *zip.Ctx, p principal.Principal) bool {
-	return principal.Super(c) && p.Org != "" && p.Org == principal.Owner(c)
+	return principal.Super(c) && p.Kind == principal.Person && p.Org != "" &&
+		p.Org == principal.Owner(c) && c.Header(zip.HeaderActedBy) == ""
 }

@@ -260,7 +260,6 @@ func TestForgetEndsAnAppsReferences(t *testing.T) {
 		t.Fatal("b's reference was forgotten")
 	}
 }
-
 // callerOf sends one request for a person of the given owner and returns the Caller the
 // host's reference table holds for it.
 func (r *refRig) callerOf(t *testing.T, owner string, isAdmin bool, mutate func(*http.Request)) session.Caller {
@@ -313,5 +312,24 @@ func TestAClientCannotStateItIsSuper(t *testing.T) {
 	})
 	if who.Super || who.Org == "admin" {
 		t.Fatalf("a member of acme that wrote the admin headers resolved to %+v", who)
+	}
+}
+
+func TestAMachineTokenIsNeverSuper(t *testing.T) {
+	rig := newRefRig(t)
+	c := tokenClaims("hanzo-console", "admin", "svc@x.io", true, time.Now().Add(time.Hour))
+	c.Type = "application"
+	var who session.Caller
+	rig.app.Raw(http.MethodGet, rig.path+"/machine", func(z *zip.Ctx) error {
+		who, _ = rig.refs.Resolve(rig.owner, session.Ref(z.Header(HeaderRef)))
+		return z.JSON(http.StatusOK, "ok")
+	})
+	req := httptest.NewRequest(http.MethodGet, rig.path+"/machine", nil)
+	req.Header.Set("Authorization", "Bearer "+signWith(t, rig.key, c))
+	if _, err := rig.app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true}); err != nil {
+		t.Fatal(err)
+	}
+	if who.Super {
+		t.Fatalf("a machine token of the admin org resolved to %+v", who)
 	}
 }

@@ -198,3 +198,26 @@ func TestAReferenceEndsWhenItsTokenStopsValidatingOrExpires(t *testing.T) {
 		t.Fatal("reference survived its token's revocation")
 	}
 }
+
+func TestAConnectionCarriesSuperOnlyForASuperAdminActingAsItself(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	table := session.NewRefTable()
+	rig := newTunnelRig(t, ctx, table)
+	for _, c := range []struct {
+		owner string
+		admin bool
+		super bool
+	}{{"admin", true, true}, {"acme", true, false}, {"acme", false, false}} {
+		tok := rig.token(t, c.owner, time.Now().Add(time.Hour))
+		if c.admin {
+			tok = signWith(t, rig.key, tokenClaims("hanzo-console", c.owner, c.owner+"@x.io", true, time.Now().Add(time.Hour)))
+		}
+		conn, ref := rig.connect(t, tok)
+		who, ok := table.Resolve(rig.owner, ref)
+		if !ok || who.Super != c.super || who.Org != c.owner {
+			t.Fatalf("owner %q admin %v: resolved %+v (ok %v), want Super %v", c.owner, c.admin, who, ok, c.super)
+		}
+		_ = conn.Close()
+	}
+}
