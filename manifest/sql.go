@@ -41,6 +41,7 @@ var SQLStores = map[string]string{
 	"agent-shares":       "agent",
 	"ai":                 "ai",
 	"agents":             "agent",
+	"audit-audit":        "audit",
 	"authors":            "author",
 	"automations":        "auto",
 	"base":               "base",
