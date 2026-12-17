@@ -61,6 +61,9 @@ func listenAll(plugins []cloud.Plugin, enable []string) error {
 		names[i] = p.Name
 	}
 	egress.InstallRuntime(names...)
+
+	tuneChild(context.Background())
+
 	// `<binary> describe <dir>` projects instead of serving. Before LoadConfig
 	// AND before BootMaster because the artifacts must be a function of the code
 	// alone: both read the environment, and a route set that moved with a
