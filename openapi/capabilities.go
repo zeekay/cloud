@@ -224,7 +224,7 @@ func Capabilities(d *spec.Document, opts CapabilitiesOptions) CapabilitiesDocume
 		}
 		caps[name] = CapabilityStatus{
 			Available: false,
-			Reason:    classifyFailure(rawErr),
+			Reason:    FailureReason(rawErr),
 		}
 	}
 
@@ -296,7 +296,9 @@ func egressRestrictionReason(cfg PlacementConfig, effectivePlacement string) str
 	}
 }
 
-func classifyFailure(rawErr string) string {
+// FailureReason maps a raw start failure onto the closed reason vocabulary, so
+// a public answer names the kind of failure and never its address or path.
+func FailureReason(rawErr string) string {
 	low := strings.ToLower(strings.TrimSpace(rawErr))
 	switch {
 	case strings.Contains(low, "not configured"),
