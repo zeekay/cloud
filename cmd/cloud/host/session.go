@@ -25,6 +25,10 @@ import (
 // count of server connections (those are bounded by the app's share).
 const childStreams = 1024
 
+// childBoot is how long the host waits to recognise a connecting child: it connects to
+// open its stores while it boots, and zip records it as running when it is ready.
+const childBoot = 2 * time.Minute
+
 // startSession serves the children's session: the one local connection each plugin
 // child has to this host, and the services on it. A child is named by the process the
 // kernel says is on the socket, matched to the process zip started for it, so it is
@@ -56,7 +60,9 @@ func startSession(ctx context.Context, app *zip.App, refs *session.RefTable, co 
 			}
 			return name, err
 		},
-		MaxStreams: childStreams,
+		// A child opens its stores while it boots, before zip records it as running.
+		IdentifyWait: childBoot,
+		MaxStreams:   childStreams,
 	})
 	postgres.Serve(srv, refs)
 	warehouse.New(datastore.Store(), manifest.WarehouseSystem).Serve(srv)
