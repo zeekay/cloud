@@ -508,6 +508,14 @@ var standard = []string{"platform", "migrate"}
 // that outlives its request).
 var standardPlus = []string{"platform", "migrate", "background"}
 
+// SQLSharedStores are the subsystems whose stores every app may open, not only the app
+// that owns them: a platform-wide plane each process reads (the gateway's policy). The
+// host's SQL service refuses any other cross-app open.
+var SQLSharedStores = []string{"gateway"}
+
+// SQLShared reports whether any app may open the named subsystem's stores.
+func SQLShared(subsystem string) bool { return slices.Contains(SQLSharedStores, subsystem) }
+
 // SQLRefRequired reports whether the named app must present a reference or a grant.
 func SQLRefRequired(app string) bool { return SQLRefRequiredApps[app] }
 

@@ -78,7 +78,7 @@ func slotsOf(app string) chan struct{} {
 
 func owns(app, subsystem string) bool {
 	owner, ok := manifest.SQLStores[subsystem]
-	return ok && owner == app
+	return ok && (owner == app || manifest.SQLShared(subsystem))
 }
 
 func handle(ctx context.Context, p link.Peer, open []byte, st *link.Stream) {
@@ -259,7 +259,7 @@ func authorize(ctx context.Context, s *server, app, schema string) (string, erro
 // refused without either.
 func permit(app, ns, ref string) error {
 	if name, ok := strings.CutPrefix(ref, "system:"); ok {
-		if manifest.SQLSystem(app, name) {
+		if manifest.SQLSystem(app, name) || !manifest.SQLRefRequired(app) {
 			return nil
 		}
 		return fmt.Errorf("postgres: %s holds no system grant %q", app, name)
