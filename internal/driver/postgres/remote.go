@@ -55,7 +55,9 @@ func slotsHere() chan struct{} {
 	return childSlots
 }
 
-type remoteDriver struct{}
+// remoteDriver is the driver of every store handle over the session. boot is the
+// handle's open window (see Booting); the zero driver, which only names the type, has none.
+type remoteDriver struct{ boot *atomic.Bool }
 
 func (remoteDriver) Open(string) (driver.Conn, error) {
 	return nil, errors.New("postgres: a session connection opens through its connector")
@@ -64,9 +66,10 @@ func (remoteDriver) Open(string) (driver.Conn, error) {
 type remoteConnector struct {
 	kind   int64
 	schema string
+	boot   *atomic.Bool
 }
 
-func (remoteConnector) Driver() driver.Driver { return remoteDriver{} }
+func (c remoteConnector) Driver() driver.Driver { return remoteDriver{boot: c.boot} }
 
 func (c remoteConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	h, err := hostSession()
@@ -84,12 +87,12 @@ func (c remoteConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		<-slots
 		return nil, err
 	}
-	return &remoteConn{st: st, slots: slots}, nil
+	return &remoteConn{st: st, slots: slots, boot: c.boot}, nil
 }
 
 // remoteDB is a pool over the session for the store in schema (kindStore) or for locks.
 func remoteDB(kind int64, schema string) *sql.DB {
-	db := sql.OpenDB(remoteConnector{kind: kind, schema: schema})
+	db := sql.OpenDB(remoteConnector{kind: kind, schema: schema, boot: new(atomic.Bool)})
 	db.SetMaxOpenConns(poolMax)
 	db.SetMaxIdleConns(poolIdle)
 	db.SetConnMaxIdleTime(pluginSharedIdleFor)
@@ -107,6 +110,9 @@ type remoteConn struct {
 	// (a migration that runs on the context it was handed, not the one it began with)
 	// is that caller's too. It is empty outside a transaction.
 	txRef string
+	// boot is the handle's open window: while it is set, a statement that carries no
+	// reference of its own runs under the "migrate" grant.
+	boot *atomic.Bool
 }
 
 // ErrOutcomeUnknown is what a statement answers when its connection to the host ended
@@ -148,6 +154,9 @@ func (c *remoteConn) call(ctx context.Context, m msg) (msg, error) {
 	}
 	if m.ref = refOf(ctx); m.ref == "" {
 		m.ref = c.txRef
+	}
+	if m.ref == "" && c.boot != nil && c.boot.Load() {
+		m.ref = "system:migrate"
 	}
 	seq, err := c.send(ctx, m)
 	if err != nil {
@@ -477,4 +486,19 @@ func refOf(ctx context.Context) string {
 		return "system:" + g
 	}
 	return ""
+}
+
+// Booting opens db's open window and returns the call that closes it. A store's open
+// creates its schema through libraries that issue statements on a context of their
+// own, with no way to hand them one; inside the window those statements run under the
+// "migrate" grant, which the host allows only to an app that holds it and only on the
+// store this handle was made for. A statement with a reference of its own is not
+// affected, and nothing outside the window gains anything.
+func Booting(db *sql.DB) (end func()) {
+	d, ok := db.Driver().(remoteDriver)
+	if !ok || d.boot == nil {
+		return func() {}
+	}
+	d.boot.Store(true)
+	return func() { d.boot.Store(false) }
 }

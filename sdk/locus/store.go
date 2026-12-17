@@ -135,12 +135,24 @@ func Use[T io.Closer](ctx context.Context, log luxlog.Logger, ns namespace.Names
 	if err != nil {
 		return zero, err
 	}
+	end := booting(e, db)
 	st, err := open(db)
+	end()
 	if err != nil {
 		_ = db.Close()
 		return zero, err
 	}
 	return st, nil
+}
+
+// booting opens the handle's open window where the engine keeps one: the store's own
+// open runs its migration on contexts it cannot be handed, and the engine says whose
+// work those statements are.
+func booting(e Engine, db *sql.DB) func() {
+	if b, ok := e.(interface{ Booting(*sql.DB) func() }); ok {
+		return b.Booting(db)
+	}
+	return func() {}
 }
 
 // Shared ensures the store (ns, subsystem) exists on the configured server and

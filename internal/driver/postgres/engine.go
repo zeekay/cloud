@@ -35,6 +35,8 @@ func (engine) Open(ns namespace.Namespace, subsystem string) (*sql.DB, error) {
 	return onServer(DSN(), ns, subsystem)
 }
 
+func (engine) Booting(db *sql.DB) func() { return Booting(db) }
+
 func (engine) Shared(ns namespace.Namespace, subsystem string) (*sql.DB, string, error) {
 	return Shared(ns, subsystem)
 }
