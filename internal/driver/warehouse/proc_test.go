@@ -120,6 +120,57 @@ func runChild(sc string) int {
 		if err != nil {
 			r.Err, r.Kind = err.Error(), kind(err)
 		}
+	case "q": // arg is a read; N is its row count and Applied its first number
+		rows, err := st.Query(ctx, arg)
+		if err != nil {
+			r.Err, r.Kind = err.Error(), kind(err)
+			break
+		}
+		r.N = len(rows)
+		if len(rows) > 0 {
+			for _, v := range rows[0] {
+				if u, ok := v.(uint64); ok {
+					r.Applied = int(u)
+				}
+			}
+		}
+	case "purge", "droppart": // the named deletions on wt.p; arg is a condition
+		rm, _ := st.(*wh.Remote)
+		var err error
+		if sc == "purge" {
+			err = rm.Purge(ctx, "wt.p", arg)
+		} else {
+			err = rm.DropPartition(ctx, "wt.p")
+		}
+		if err != nil {
+			r.Err, r.Kind = err.Error(), kind(err)
+		}
+	case "qall": // a read across every org
+		rows, err := st.Query(wh.WithAllOrgs(ctx), arg)
+		if err != nil {
+			r.Err, r.Kind = err.Error(), kind(err)
+			break
+		}
+		r.N = len(rows)
+		for _, v := range rows[0] {
+			if u, ok := v.(uint64); ok {
+				r.Applied = int(u)
+			}
+		}
+	case "x": // arg is a statement
+		if err := st.Exec(ctx, arg); err != nil {
+			r.Err, r.Kind = err.Error(), kind(err)
+		}
+	case "insertp": // n rows into the pilot table for org arg, as one batch
+		rows := make([][]any, n)
+		for i := range rows {
+			rows[i] = []any{arg, uint64(i)}
+		}
+		got, err := st.Batch(ctx, "INSERT INTO wt.p (org, v) VALUES (?, ?)", rows)
+		r.N = got
+		if err != nil {
+			r.Err, r.Kind = err.Error(), kind(err)
+		}
 	case "count": // typed read of arg's rows
 		rows, err := st.Query(ctx, "SELECT count() AS n, any(at) AS at, any(tags) AS tags FROM wt.t WHERE org = ?", arg)
 		if err != nil {
@@ -197,16 +248,19 @@ type kid struct {
 
 // rig is a warehouse server, a host serving the session, and the means to start children.
 type rig struct {
-	t    *testing.T
-	addr string
-	ch   *exec.Cmd
-	dir  string
-	sock string
-	st   *pool.Local
-	refs *link.RefTable
-	mu   sync.Mutex
-	pids map[int]string
-	srv  *wh.Server
+	audited    []string
+	auditFails bool
+	t          *testing.T
+	addr       string
+	ch         *exec.Cmd
+	dir        string
+	sock       string
+	st         *pool.Local // the admin
+	pl         *pool.Local // the restricted user, scoped
+	refs       *link.RefTable
+	mu         sync.Mutex
+	pids       map[int]string
+	srv        *wh.Server
 }
 
 func freePort(t *testing.T) int {
@@ -231,7 +285,8 @@ func (r *rig) startServer() {
 	cmd := exec.Command("clickhouse", "server", "--",
 		"--path="+filepath.Join(d, "data")+"/", "--tmp_path="+filepath.Join(d, "tmp")+"/", "--user_files_path="+filepath.Join(d, "uf")+"/",
 		"--tcp_port="+port, "--http_port="+strconv.Itoa(freePort(t)), "--interserver_http_port="+strconv.Itoa(freePort(t)),
-		"--listen_host=127.0.0.1", "--logger.log="+filepath.Join(d, "log"), "--logger.errorlog="+filepath.Join(d, "err"), "--logger.console=0")
+		"--listen_host=127.0.0.1", "--custom_settings_prefixes=SQL_", "--logger.log="+filepath.Join(d, "log"), "--logger.errorlog="+filepath.Join(d, "err"), "--logger.console=0")
+	cmd.Dir = d // the server writes its access and config state relative to here
 	cmd.Env = append(os.Environ(), "CLICKHOUSE_WATCHDOG_ENABLE=0")
 	if err := cmd.Start(); err != nil {
 		t.Skipf("no warehouse server: %v", err)
@@ -256,7 +311,15 @@ func (r *rig) stopServer() {
 	}
 }
 
-func newRig(t *testing.T, systems wh.Systems) *rig {
+func newRig(t *testing.T, systems wh.Systems) *rig { return newRigWith(t, systems, false) }
+
+// scopedTables are the tables the rig's server enforces: p can be deleted from by the
+// named operations, pagg is reached by no background grant.
+var scopedTables = []wh.Table{{DB: "wt", Name: "p", Mutate: true, PartitionOrg: true}, {DB: "wt", Name: "pagg"}}
+
+// newRigWith is newRig, and with scoped the host's statements for children run as a
+// restricted user with each statement's scope on it.
+func newRigWith(t *testing.T, systems wh.Systems, scoped bool) *rig {
 	t.Helper()
 	if _, err := exec.LookPath("clickhouse"); err != nil {
 		t.Skip("no clickhouse binary")
@@ -290,7 +353,33 @@ func newRig(t *testing.T, systems wh.Systems) *rig {
 		}
 		return "", errors.New("not a child of this host")
 	}})
-	r.srv = wh.New(r.st, systems)
+	var served wh.Store = r.st
+	if scoped {
+		for _, s := range []string{
+			"CREATE USER IF NOT EXISTS pool IDENTIFIED BY 'pw'",
+			"GRANT SELECT, INSERT, CREATE TABLE, CREATE VIEW, DROP VIEW, ALTER ADD COLUMN, ALTER DELETE ON wt.* TO pool",
+			"GRANT TABLE ENGINE ON MergeTree TO pool",
+		} {
+			if err := r.st.Exec(ctx, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.pl = pool.Open(pool.Config{Addr: r.addr, Database: "wt", User: "pool", Password: "pw", AdminUser: "default", Tables: scopedTables})
+		t.Cleanup(func() { _ = r.pl.Close() })
+		if err := r.pl.Wait(ctx); err != nil {
+			t.Fatal(err)
+		}
+		served = r.pl
+	}
+	r.srv = wh.New(served, systems).Audit(func(_ context.Context, app string, who link.Caller, sql string) error {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.auditFails {
+			return errors.New("trail down")
+		}
+		r.audited = append(r.audited, app+" "+who.Org+" "+who.User+" "+sql)
+		return nil
+	}).Reach(func(string) []string { return []string{"wt.p"} })
 	r.srv.Serve(ss)
 	go func() { _ = ss.Serve(ln) }()
 	if err := r.st.Exec(ctx, "CREATE TABLE IF NOT EXISTS wt.t (org String, v UInt64, at DateTime, tags Array(String)) ENGINE = MergeTree ORDER BY (org, v)"); err != nil {
@@ -593,3 +682,27 @@ func TestProcesses(t *testing.T) {
 
 // poolBound is the most connections the host's pool may hold, plus its own probes.
 const poolBound = 40
+
+// TestHeapLevelsOff streams results of growing length and reports the host's heap peak
+// for each: it must level off, not climb with the rows.
+func TestHeapLevelsOff(t *testing.T) {
+	if testing.Short() {
+		t.Skip("streams 50M rows")
+	}
+	r := newRig(t, holds)
+	r.srv.MaxResult = 1 << 40
+	var peaks []uint64
+	for _, n := range []int{100_000, 1_000_000, 5_000_000, 20_000_000, 50_000_000} {
+		runtime.GC()
+		var got result
+		p := peakHeap(func() { got = r.run("stream", "app", r.ref("acme"), "", n) })
+		t.Logf("%10d rows: host heap peak %6.1f MiB  (%v)", got.N, float64(p)/(1<<20), got.Took.Round(time.Millisecond))
+		if got.N != n || got.Err != "" {
+			t.Fatalf("%d rows: %+v", n, got)
+		}
+		peaks = append(peaks, p)
+	}
+	if peaks[len(peaks)-1] > peaks[2]+32<<20 {
+		t.Fatalf("the heap kept climbing: %v", peaks)
+	}
+}

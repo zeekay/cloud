@@ -12,6 +12,9 @@ import (
 type Caller struct {
 	Org  string
 	User string
+	// Super is true when the identity boundary validated the caller as a SuperAdmin
+	// (owner == "admin"); the host sets it from that verdict, never from a request.
+	Super bool
 }
 
 // Ref is a reference to one verified request, issued by the host when it hands the

@@ -34,6 +34,7 @@ func (r *Remote) open(ctx context.Context, q *Req) (*link.Stream, error) {
 	if link.RefOf(ctx) == "" {
 		q.System = SystemGrant
 	}
+	q.All = AllOrgs(ctx)
 	// A statement that fits one open frame goes in it, and costs no further message;
 	// a larger one opens with only the operation and sends the rest as messages.
 	whole, err := json.Marshal(q)
@@ -43,7 +44,7 @@ func (r *Remote) open(ctx context.Context, q *Req) (*link.Stream, error) {
 	small := len(whole) <= openRoom
 	head := whole
 	if !small {
-		if head, err = json.Marshal(&Req{Op: q.Op, System: q.System}); err != nil {
+		if head, err = json.Marshal(&Req{Op: q.Op, System: q.System, All: q.All}); err != nil {
 			return nil, err
 		}
 	}
@@ -261,3 +262,25 @@ const callTimeout = 5 * time.Second
 // openRoom is what of an open frame (32 KiB) the statement may take, leaving room for
 // the frame's own fields.
 const openRoom = 28 << 10
+
+// Purge deletes from an enrolled table the rows of the verified request's org that
+// match where (a condition with ? placeholders); the host adds the org itself.
+func (r *Remote) Purge(ctx context.Context, table, where string, args ...any) error {
+	a, err := encodeAll(args)
+	if err != nil {
+		return err
+	}
+	_, err = r.one(ctx, &Req{Op: OpPurge, Table: table, Where: where, Args: a})
+	return err
+}
+
+// DropPartition drops the partition (org, rest...) of an enrolled table, the org being
+// the verified request's.
+func (r *Remote) DropPartition(ctx context.Context, table string, rest ...any) error {
+	a, err := encodeAll(rest)
+	if err != nil {
+		return err
+	}
+	_, err = r.one(ctx, &Req{Op: OpDropPart, Table: table, Args: a})
+	return err
+}

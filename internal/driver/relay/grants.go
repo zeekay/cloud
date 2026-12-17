@@ -14,6 +14,15 @@ type Spaces func(app string) []string
 // shared are the coordination names every app uses: the request windows the tier
 // installs in each process and the spend reserve and allowance every debit weighs.
 // They are named here, one by one, because a name nobody listed is refused.
+//
+// Only reserve is a tenant's own key, so only reserve is built by the host from the
+// verified request (tenantNames). rate, rpm and allowance stay named grants and are not
+// tenant-checked: their keys count a person, an API key or an org/user subject, and a
+// person acts in orgs other than the one they belong to (a member of several orgs is
+// counted once, in their home org's window, whichever org they act in), so a key built
+// from the acting org would count a different thing and move what a limit or an
+// allowance admits. Counting is therefore unchanged, and what the grant bounds is which
+// app may touch the name, not whose count it is.
 var shared = []string{"rate", "rpm", "reserve", "allowance"}
 
 // systemSubjects are the bus subjects the Coord itself uses for questions and their

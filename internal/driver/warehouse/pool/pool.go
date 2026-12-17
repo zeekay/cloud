@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"reflect"
 	"regexp"
 	"strings"
@@ -18,15 +19,55 @@ import (
 	ds "github.com/hanzo-ds/go"
 	"github.com/hanzo-ds/go/lib/driver"
 	"github.com/hanzo-ds/go/lib/proto"
-	orm "hanzo.ai/orm/datastore"
 )
 
-// Config addresses one warehouse; Env reads it from DATASTORE_ADDR, DATASTORE_DB,
-// DATASTORE_USER and DATASTORE_PASSWORD.
-type Config = orm.Config
+// Config addresses one warehouse.
+type Config struct {
+	Addr     string // host:port of the native port; empty disables the plane
+	Database string // default "hanzo"; a bare identifier
+	User     string // default "default"
+	Password string
+	// AdminUser and AdminPassword are the credential that creates the row policies and
+	// constraints; the pool's own user holds no access management. Default: User.
+	AdminUser     string
+	AdminPassword string
+	// Tables are the enrolled tables; nil is warehouse.Enrolled.
+	Tables []wh.Table
+}
 
-// Env is the process environment's warehouse.
-func Env() Config { return orm.Env() }
+// Env reads the warehouse from DATASTORE_ADDR, DATASTORE_DB, DATASTORE_USER and
+// DATASTORE_PASSWORD, and the credential that creates policies from DATASTORE_ADMIN_USER
+// and DATASTORE_ADMIN_PASSWORD. Every statement carries its scope as the server
+// settings SQL_org and SQL_grant, so the server must allow the SQL_ prefix for custom
+// settings (custom_settings_prefixes).
+func Env() Config {
+	get := func(k, def string) string {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+		return def
+	}
+	return Config{
+		Addr: get("DATASTORE_ADDR", ""), Database: get("DATASTORE_DB", "hanzo"), User: get("DATASTORE_USER", "default"),
+		Password:  os.Getenv("DATASTORE_PASSWORD"),
+		AdminUser: get("DATASTORE_ADMIN_USER", ""), AdminPassword: os.Getenv("DATASTORE_ADMIN_PASSWORD"),
+	}
+}
+
+// scoped is ctx with the statement's scope as settings, which the row policies and
+// insert constraints of enrolled tables read. The host's own code (no scope on its
+// context) reaches every table.
+func (l *Local) scoped(ctx context.Context) context.Context {
+	grant := ",*,"
+	var org string
+	if s, ok := wh.ScopeOf(ctx); ok {
+		org, grant = s.Org, ","+strings.Join(s.Tables, ",")+","
+		if s.All {
+			grant = ",*,"
+		}
+	}
+	return ds.Context(ctx, ds.WithSettings(ds.Settings{"SQL_org": ds.CustomSetting{Value: org}, "SQL_grant": ds.CustomSetting{Value: grant}}))
+}
 
 const (
 	dialTimeout      = 5 * time.Second
@@ -51,6 +92,11 @@ type Local struct {
 	ready  chan struct{}
 	stop   chan struct{}
 	off    bool
+
+	emu    sync.Mutex // serializes enrolment
+	admin  driver.Conn
+	rolled bool            // Unenrol ran: nothing enrols again
+	done   map[string]bool // qualified tables whose policy and constraint are in place
 }
 
 var _ wh.Store = (*Local)(nil)
@@ -58,7 +104,7 @@ var _ wh.Store = (*Local)(nil)
 // Open starts connecting and returns at once. An empty address, or a database that is
 // not a bare identifier, leaves it never ready.
 func Open(cfg Config) *Local {
-	l := &Local{cfg: cfg, log: slog.Default(), ready: make(chan struct{}), stop: make(chan struct{})}
+	l := &Local{cfg: cfg, log: slog.Default(), ready: make(chan struct{}), stop: make(chan struct{}), done: map[string]bool{}}
 	if l.cfg.Database == "" {
 		l.cfg.Database = "hanzo"
 	}
@@ -130,6 +176,11 @@ func (l *Local) connect() {
 			}
 			l.conn = c
 			l.mu.Unlock()
+			// Policies first, then traffic: the pool is not ready until the tables that
+			// already exist are enrolled.
+			if err := l.Enrol(context.Background(), l.Tables(), false); err != nil {
+				l.log.Warn("warehouse: enrol", "err", err)
+			}
 			close(l.ready)
 			return
 		}
@@ -172,6 +223,9 @@ func (l *Local) live() driver.Conn {
 
 // Close ends connecting and closes the pool.
 func (l *Local) Close() error {
+	if l.admin != nil {
+		_ = l.admin.Close()
+	}
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
@@ -212,7 +266,7 @@ func (l *Local) Exec(ctx context.Context, stmt string, args ...any) error {
 	if c == nil {
 		return wh.ErrUnavailable
 	}
-	return unsure(c.Exec(ctx, stmt, args...))
+	return unsure(c.Exec(l.scoped(ctx), stmt, args...))
 }
 
 func (l *Local) Query(ctx context.Context, q string, args ...any) ([]map[string]any, error) {
@@ -236,7 +290,7 @@ func (l *Local) Rows(ctx context.Context, q string, args ...any) (wh.Rows, error
 	if c == nil {
 		return nil, wh.ErrUnavailable
 	}
-	rs, err := c.Query(ctx, q, args...)
+	rs, err := c.Query(l.scoped(ctx), q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +347,7 @@ func (l *Local) Batch(ctx context.Context, stmt string, rows [][]any) (int, erro
 	if loc == nil || !strings.HasPrefix(strings.ToUpper(strings.TrimSpace(stmt)), "INSERT") {
 		return 0, errors.New("warehouse: a batch is one INSERT INTO t (cols) VALUES (?, ...)")
 	}
-	b, err := c.PrepareBatch(ctx, stmt[:loc[0]])
+	b, err := c.PrepareBatch(l.scoped(ctx), stmt[:loc[0]])
 	if err != nil {
 		return 0, err
 	}
@@ -321,4 +375,121 @@ func unsure(err error) error {
 		return err
 	}
 	return errors.Join(wh.ErrUnknown, err)
+}
+
+// Database is the pool's own database.
+func (l *Local) Database() string { return l.cfg.Database }
+
+// Tables is what the server enforces.
+func (l *Local) Tables() []wh.Table {
+	if l.cfg.Tables != nil {
+		return l.cfg.Tables
+	}
+	return wh.Enrolled
+}
+
+var _ wh.Enroller = (*Local)(nil)
+
+// The policy and the constraint share one expression: the row's org is the request's,
+// or the app's background grant names this table (or the host itself is asking).
+func (l *Local) expr(t wh.Table) string {
+	q := t.Qualified(l.cfg.Database)
+	return fmt.Sprintf("%s = getSetting('SQL_org') OR position(getSetting('SQL_grant'), ',%s,') > 0 OR position(getSetting('SQL_grant'), ',*,') > 0", t.Column(), q)
+}
+
+func (l *Local) adminConn() (driver.Conn, error) {
+	if l.admin != nil {
+		return l.admin, nil
+	}
+	user, pass := l.cfg.AdminUser, l.cfg.AdminPassword
+	if user == "" {
+		user, pass = l.cfg.User, l.cfg.Password
+	}
+	c, err := ds.Open(&ds.Options{
+		Addr:        []string{l.cfg.Addr},
+		Auth:        ds.Auth{Database: l.cfg.Database, Username: user, Password: pass},
+		DialTimeout: dialTimeout, MaxOpenConns: 2, MaxIdleConns: 1,
+	})
+	if err != nil {
+		return nil, err
+	}
+	l.admin = c
+	return c, nil
+}
+
+// Enrol puts a row policy on each table of ts that exists and a constraint beside it,
+// and is safe to run again: the policy is replaced, the constraint added if absent. A
+// table that does not exist yet is left for after its CREATE, which calls this again.
+// Existing rows are not checked by the constraint; the policy hides a row whose org
+// is not a request's from every scoped read (it is not deleted).
+func (l *Local) Enrol(ctx context.Context, ts []wh.Table, force bool) error {
+	if len(ts) == 0 {
+		return nil
+	}
+	l.emu.Lock()
+	defer l.emu.Unlock()
+	if l.rolled {
+		return nil
+	}
+	c, err := l.adminConn()
+	if err != nil {
+		return err
+	}
+	for _, t := range ts {
+		q := t.Qualified(l.cfg.Database)
+		if l.done[q] && !force {
+			continue
+		}
+		rows, err := c.Query(ctx, "EXISTS TABLE "+q)
+		if err != nil {
+			return err
+		}
+		exists := false
+		for rows.Next() {
+			var n uint8
+			if err := rows.Scan(&n); err == nil {
+				exists = n == 1
+			}
+		}
+		_ = rows.Close()
+		if !exists {
+			continue
+		}
+		e := l.expr(t)
+		for _, st := range []string{
+			"CREATE ROW POLICY OR REPLACE tenant ON " + q + " USING " + e + " TO " + l.cfg.User,
+			"ALTER TABLE " + q + " ADD CONSTRAINT IF NOT EXISTS own1 CHECK " + e,
+		} {
+			if err := c.Exec(ctx, st); err != nil {
+				return fmt.Errorf("warehouse: enrol %s: %w", q, err)
+			}
+		}
+		l.done[q] = true
+	}
+	return nil
+}
+
+// Unenrol is the rollback: it drops each table's policy and constraint and forgets
+// that it was done, and nothing enrols again in this process. Rows are untouched.
+func (l *Local) Unenrol(ctx context.Context) error {
+	l.emu.Lock()
+	defer l.emu.Unlock()
+	l.rolled = true
+	c, err := l.adminConn()
+	if err != nil {
+		return err
+	}
+	for _, t := range l.Tables() {
+		q := t.Qualified(l.cfg.Database)
+		for _, st := range []string{
+			"DROP ROW POLICY IF EXISTS tenant ON " + q,
+			"ALTER TABLE " + q + " DROP CONSTRAINT IF EXISTS own1",
+		} {
+			if err := c.Exec(ctx, st); err != nil && !strings.Contains(err.Error(), "UNKNOWN_TABLE") && !strings.Contains(err.Error(), "doesn't exist") && !strings.Contains(err.Error(), "does not exist") {
+				return err
+			}
+		}
+		delete(l.done, q)
+	}
+	return nil
 }

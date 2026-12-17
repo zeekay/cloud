@@ -16,6 +16,11 @@ var store atomic.Pointer[wh.Store]
 // Use makes s this process's warehouse. A driver calls it once, from init.
 func Use(s wh.Store) { store.Store(&s) }
 
+// AllOrgs marks the reads under ctx as a SuperAdmin's read across every org of the
+// tables the warehouse limits to one. The host decides it from the identity it verified
+// for the request, records it, and refuses it for anyone else.
+func AllOrgs(ctx context.Context) context.Context { return wh.WithAllOrgs(ctx) }
+
 // ErrUnavailable is what a call returns when there is no warehouse to ask.
 var ErrUnavailable = wh.ErrUnavailable
 

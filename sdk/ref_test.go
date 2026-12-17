@@ -260,3 +260,58 @@ func TestForgetEndsAnAppsReferences(t *testing.T) {
 		t.Fatal("b's reference was forgotten")
 	}
 }
+
+// callerOf sends one request for a person of the given owner and returns the Caller the
+// host's reference table holds for it.
+func (r *refRig) callerOf(t *testing.T, owner string, isAdmin bool, mutate func(*http.Request)) session.Caller {
+	t.Helper()
+	var who session.Caller
+	r.app.Raw(http.MethodGet, r.path+"/super", func(c *zip.Ctx) error {
+		who, _ = r.refs.Resolve(r.owner, session.Ref(c.Header(HeaderRef)))
+		return c.JSON(http.StatusOK, "ok")
+	})
+	tok := signWith(t, r.key, tokenClaims("hanzo-console", owner, owner+"@x.io", isAdmin, time.Now().Add(time.Hour)))
+	req := httptest.NewRequest(http.MethodGet, r.path+"/super", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	if mutate != nil {
+		mutate(req)
+	}
+	if _, err := r.app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true}); err != nil {
+		t.Fatal(err)
+	}
+	return who
+}
+
+func TestOnlyASuperAdminActingAsItselfGetsSuper(t *testing.T) {
+	rig := newRefRig(t)
+	if who := rig.callerOf(t, "admin", true, nil); who.Org != "admin" || !who.Super {
+		t.Fatalf("a SuperAdmin acting as itself resolved to %+v, want org admin and Super", who)
+	}
+}
+
+func TestAnOrgAdminIsNotSuper(t *testing.T) {
+	rig := newRefRig(t)
+	if who := rig.callerOf(t, "acme", true, nil); who.Org != "acme" || who.Super {
+		t.Fatalf("an admin of org acme resolved to %+v, want org acme and not Super", who)
+	}
+}
+
+func TestASuperAdminActingAsAnotherOrgIsThatOrgAndNotSuper(t *testing.T) {
+	rig := newRefRig(t)
+	who := rig.callerOf(t, "admin", true, func(r *http.Request) { r.Header.Set("X-Org-Id", "acme") })
+	if who.Org != "acme" || who.Super {
+		t.Fatalf("a SuperAdmin acting as acme resolved to %+v, want org acme and not Super", who)
+	}
+}
+
+func TestAClientCannotStateItIsSuper(t *testing.T) {
+	rig := newRefRig(t)
+	who := rig.callerOf(t, "acme", false, func(r *http.Request) {
+		r.Header.Set("X-User-IsAdmin", "true")
+		r.Header.Set("X-User-Owner", "admin")
+		r.Header.Set("X-Org-Id", "admin")
+	})
+	if who.Super || who.Org == "admin" {
+		t.Fatalf("a member of acme that wrote the admin headers resolved to %+v", who)
+	}
+}

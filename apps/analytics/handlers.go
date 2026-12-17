@@ -8,6 +8,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"hanzo.ai/cloud/datastore"
 )
 
 const (
@@ -188,7 +190,7 @@ func (s *Service) query(ctx context.Context, in *QueryIn) (*QueryOut, error) {
 	}
 
 	res, meta, err := GetOrFetch(ctx, s.cache, cacheKey, func(fctx context.Context) (cachedQuery, error) {
-		rawRows, qerr := s.backend.Query(fctx, plan.SQL, plan.Args...)
+		rawRows, qerr := s.backend.Query(reach(fctx, plan.EffectiveScope), plan.SQL, plan.Args...)
 		if qerr != nil {
 			return cachedQuery{}, qerr
 		}
@@ -204,7 +206,7 @@ func (s *Service) query(ctx context.Context, in *QueryIn) (*QueryOut, error) {
 				}
 			}
 		} else if plan.TotalsSQL != "" {
-			totRows, terr := s.backend.Query(fctx, plan.TotalsSQL, plan.TotalsArgs...)
+			totRows, terr := s.backend.Query(reach(fctx, plan.EffectiveScope), plan.TotalsSQL, plan.TotalsArgs...)
 			if terr == nil && len(totRows) > 0 {
 				for _, m := range plan.Metrics {
 					totals[m.ID] = rowFloat64(totRows[0][m.alias])
@@ -799,4 +801,13 @@ func (s *Service) freshness(ctx context.Context, _ *None) (*FreshnessOut, error)
 			},
 		},
 	}, nil
+}
+
+// reach is ctx for a read whose scope is every org: a SuperAdmin's global query. The
+// host lets it through only for a verified SuperAdmin and records it.
+func reach(ctx context.Context, scope Scope) context.Context {
+	if scope.IsGlobal() {
+		return datastore.AllOrgs(ctx)
+	}
+	return ctx
 }

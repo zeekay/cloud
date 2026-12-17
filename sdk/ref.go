@@ -55,7 +55,7 @@ func IssueRefs(ctx context.Context, v *Boundary, refs *session.RefTable) (zip.Co
 			return c.Next()
 		}
 		app := manifest.OwnerOf(c.Path())
-		who := session.Caller{Org: p.Org, User: p.User}
+		who := session.Caller{Org: p.Org, User: p.User, Super: superOf(c, p)}
 		if upgrading(c) {
 			return tunnel(ctx, c, v, refs, app, who)
 		}
@@ -226,4 +226,13 @@ func tokenExpiry(tok string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return time.Unix(int64(p.Exp), 0), true
+}
+
+// superOf is whether the caller is a SuperAdmin acting as itself: the boundary's own
+// verdict (IAM owner == "admin", the bit it writes after deleting any a client sent), and
+// only while the request acts in the caller's home org. A SuperAdmin who selected another
+// org acts as a member of that org and carries no more than a member does. Nothing a
+// child or a header says reaches it.
+func superOf(c *zip.Ctx, p principal.Principal) bool {
+	return principal.Super(c) && p.Org != "" && p.Org == principal.Owner(c)
 }

@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -14,8 +15,10 @@ import (
 	"hanzo.ai/cloud/internal/driver/postgres"
 	"hanzo.ai/cloud/internal/driver/relay"
 	"hanzo.ai/cloud/internal/driver/warehouse"
+	hostpkg "hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/internal/session"
 	"hanzo.ai/cloud/manifest"
+	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/coord"
 	"zap-proto.io/zip"
 )
@@ -65,7 +68,7 @@ func startSession(ctx context.Context, app *zip.App, refs *session.RefTable, co 
 		MaxStreams:   childStreams,
 	})
 	postgres.Serve(srv, refs)
-	warehouse.New(datastore.Store(), manifest.WarehouseSystem).Serve(srv)
+	warehouse.New(datastore.Store(), manifest.WarehouseSystem).Reach(manifest.WarehouseTables).Audit(auditAll).Serve(srv)
 	if b, bus := co.Backing(); b != nil {
 		relay.New(b, bus, co.Prefix(), manifest.KVSpaces).Serve(srv)
 	}
@@ -76,6 +79,24 @@ func startSession(ctx context.Context, app *zip.App, refs *session.RefTable, co 
 	go func() { _ = srv.Serve(ln) }()
 	return nil
 }
+
+// auditAll puts a SuperAdmin's read across every org on the audit trail. The statement
+// is kept to what names the tables, not its arguments.
+func auditAll(ctx context.Context, app string, who session.Caller, sql string) error {
+	if len(sql) > 2000 {
+		sql = sql[:2000]
+	}
+	return hostpkg.AuditAppend(ctx, audit.Record{
+		Actor:    audit.Actor{Org: who.Org, Sub: who.User},
+		Action:   "warehouse.read.all_orgs",
+		Resource: audit.Resource{Type: "warehouse", ID: app},
+		Auth:     audit.AuthContext{Method: "session", IsAdmin: who.Super},
+		Outcome:  audit.Outcome{Result: "success", Status: 200},
+		After:    audit.Redact([]byte(`{"sql":` + strconvQuote(sql) + `}`)),
+	})
+}
+
+func strconvQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
 
 // startSlack is how far a process's start may be from when zip records starting it: the
 // two clocks are read a moment apart, and a process that reuses a dead child's id starts

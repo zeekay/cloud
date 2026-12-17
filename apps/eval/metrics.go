@@ -347,13 +347,13 @@ func (t *dsTelemetry) Metrics(ctx context.Context, f MetricsFilter) (Board, erro
 // Best-effort: an error (span store unreachable, table absent) returns an empty
 // per-model map and an unavailable overall — never an error — so a latency miss
 // cannot fail the dashboard. The org gate mirrors the ledger: non-admin is pinned
-// to gen_ai.hanzo.org_id; a SuperAdmin sees every org.
+// to the org column; a SuperAdmin sees every org.
 func (t *dsTelemetry) latency(ctx context.Context, f MetricsFilter) (map[string]latPercentiles, LatencyStat) {
 	const spanTable = "event.span"
 	where := "attributes['gen_ai.system'] = 'hanzo' AND time >= ? AND time < ?"
 	args := []any{chTime(f.Since), chTime(f.Until)}
 	if !f.AllOrgs {
-		where += " AND attributes['gen_ai.hanzo.org_id'] = ?"
+		where += " AND org = ?"
 		args = append(args, f.Org)
 	}
 	if f.Project != "" {

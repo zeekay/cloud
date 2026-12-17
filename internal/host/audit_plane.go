@@ -82,6 +82,14 @@ func (auditPeer) Append(ctx context.Context, rec audit.Record) (audit.Record, er
 	return adminpeer.TrailRecord(out), nil
 }
 
+// AuditAppend records one entry on the trail from a process that does not hold it. It
+// answers an error when the trail did not take the record, so a caller that must not
+// act unrecorded can refuse.
+func AuditAppend(ctx context.Context, rec audit.Record) error {
+	_, err := auditPeer{}.Append(ctx, rec)
+	return err
+}
+
 // Query reads the trail for ONE org. The org rides the CALLER, never the argument
 // (client/peer.go): the request is dropped so the tenant this read states is the
 // one the call carries, and the reader's own cancellation still stops it. A read

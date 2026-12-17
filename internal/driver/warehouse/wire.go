@@ -12,6 +12,10 @@ const (
 	OpBatch = "batch" // one INSERT with many rows, confirmed as one
 	OpReady = "ready" // whether the warehouse is reachable
 	OpWait  = "wait"  // until it is
+	// The two named operations that delete from an enrolled table: a policy does not
+	// govern a mutation, so the host adds the caller's org to the statement itself.
+	OpPurge    = "purge"    // ALTER TABLE t DELETE WHERE org = <caller> AND (<where>)
+	OpDropPart = "droppart" // ALTER TABLE t DROP PARTITION (<caller org>, ...)
 )
 
 // Codes an answer carries.
@@ -32,8 +36,13 @@ const SystemGrant = "background"
 type Req struct {
 	Op string `json:"op"`
 	// SQL is the statement. Arguments bind positionally and are never spliced in.
-	SQL  string `json:"sql,omitempty"`
-	Args []Val  `json:"args,omitempty"`
+	SQL string `json:"sql,omitempty"`
+	// Table and Where are a named operation's table and condition.
+	Table string `json:"table,omitempty"`
+	// All asks for a read across every org; only a verified SuperAdmin's request has it.
+	All   bool   `json:"all,omitempty"`
+	Where string `json:"where,omitempty"`
+	Args  []Val  `json:"args,omitempty"`
 	// Rows are a batch's rows: each is the arguments of one row of the statement.
 	Rows [][]Val `json:"rows,omitempty"`
 	// System names the grant a request-less statement runs under.
