@@ -37,7 +37,7 @@ func KV(t testing.TB) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	for range 1000 { // ten seconds: a loaded machine starts it slowly
+	for range 6000 { // a minute: a machine at many times its cores starts it in tens of seconds
 		if c, err := net.Dial("tcp", "127.0.0.1:"+port); err == nil {
 			c.Close()
 			return "kv://127.0.0.1:" + port

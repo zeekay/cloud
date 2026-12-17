@@ -9,7 +9,7 @@ import (
 	"log/slog"
 	"time"
 
-	dsdriver "hanzo.ai/cloud/internal/driver/datastore"
+	dsdriver "hanzo.ai/cloud/internal/driver/breaker"
 	"hanzo.ai/cloud/sdk/env"
 
 	"hanzo.ai/o11y/pkg/datastoremetrics"

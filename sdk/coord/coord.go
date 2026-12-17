@@ -416,6 +416,26 @@ func (c *Coord) storeOf() Store {
 
 func (c *Coord) Key(kind, name string) string { return c.prefix + kind + ":" + name }
 
+// Prefix is the start of every key and bus channel this deployment's Coords use.
+// A host that answers for its children's Coords refuses any key outside it.
+func (c *Coord) Prefix() string { return c.prefix }
+
+// Backing is the backend and the bus this process's answers rest on, or nil for
+// each when there is none: a host that holds the deployment's one connection to
+// them lends it to the processes it spawns.
+func (c *Coord) Backing() (Backend, Bus) {
+	if !c.shared {
+		return nil, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	bus := c.bus
+	if bus == nil {
+		bus, _ = c.b.(Bus)
+	}
+	return c.b, bus
+}
+
 // Spend charges one request to each of keys under the window named name, narrowest
 // first, each held to limit times its scale per period, and answers what the
 // tightest key has left (negative once over) and when the caller may next be

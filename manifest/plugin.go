@@ -465,6 +465,8 @@ func (a App) resolve() zip.Plugin {
 	p := a.locate()
 	if p.Addr == "" { // one already running is not started, so it has no environment to give
 		p.Env = append(p.Env, a.sqlEnv()...)
+		p.Env = append(p.Env, a.kvEnv()...)
+		p.Env = append(p.Env, a.warehouseEnv()...)
 	}
 	return p
 }

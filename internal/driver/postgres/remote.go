@@ -43,18 +43,12 @@ func inSession() bool {
 }
 
 var (
-	hostOnce sync.Once
-	hostConn *link.Conn
-	hostErr  error
-
 	childSlotsOnce sync.Once
 	childSlots     chan struct{}
 )
 
-func hostSession() (*link.Conn, error) {
-	hostOnce.Do(func() { hostConn, hostErr = link.DialRuntime() })
-	return hostConn, hostErr
-}
+// hostSession is the process's one connection to the host, shared by every service.
+func hostSession() (*link.Conn, error) { return link.Host() }
 
 func slotsHere() chan struct{} {
 	childSlotsOnce.Do(func() { childSlots = make(chan struct{}, Budget()) })

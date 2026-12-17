@@ -255,3 +255,5 @@ func TestTheWrongPasswordIsNoBus(t *testing.T) {
 		t.Fatal("a pod with the wrong password was heard")
 	}
 }
+
+func init() { coord.Register(coord.Driver{Bus: NewBus}) }

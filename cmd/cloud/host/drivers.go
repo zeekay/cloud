@@ -4,6 +4,6 @@ package host
 // internal/host natively equips the single /cloud binary with all storage,
 // SQL/SQLCipher, KV, pubsub, S3, and embedded plugin runtime hooks.
 import (
-	_ "hanzo.ai/cloud/internal/driver"
+	_ "hanzo.ai/cloud/internal/driver/pod"
 	_ "hanzo.ai/cloud/internal/host"
 )

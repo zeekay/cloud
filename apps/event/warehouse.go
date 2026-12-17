@@ -53,7 +53,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/datastore"
-	dsdriver "hanzo.ai/cloud/internal/driver/datastore"
+	dsdriver "hanzo.ai/cloud/internal/driver/breaker"
 	"hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/commerce/infra"

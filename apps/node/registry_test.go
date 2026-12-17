@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	kv "github.com/hanzokv/go/v9"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/coord/coordtest"
 	"zap-proto.io/zip"
@@ -262,65 +261,58 @@ func (f *fakeKV) get(key string) (string, bool) {
 	return e.val, true
 }
 
-func (f *fakeKV) Set(_ context.Context, key string, value any, ttl time.Duration) *kv.StatusCmd {
+func (f *fakeKV) Set(_ context.Context, key string, value []byte, ttl time.Duration) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sets++
 	if f.down {
-		return kv.NewStatusResult("", errors.New("kv: down"))
+		return errors.New("kv: down")
 	}
-	e := fakeEntry{val: value.(string)}
+	e := fakeEntry{val: string(value)}
 	if ttl > 0 {
 		e.exp = f.now.Add(ttl)
 	}
 	f.data[key] = e
-	return kv.NewStatusResult("OK", nil)
+	return nil
 }
 
-func (f *fakeKV) Get(_ context.Context, key string) *kv.StringCmd {
+func (f *fakeKV) Get(_ context.Context, key string) ([]byte, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.gets++
 	if f.down {
-		return kv.NewStringResult("", errors.New("kv: down"))
+		return nil, false, errors.New("kv: down")
 	}
 	v, ok := f.get(key)
-	if !ok {
-		return kv.NewStringResult("", kv.Nil)
-	}
-	return kv.NewStringResult(v, nil)
+	return []byte(v), ok, nil
 }
 
-// Eval implements the documented effect of the two scripts this package sends.
-// It matches on the script constants themselves, so a change to either script
-// that this fake does not understand fails loudly instead of silently passing.
-func (f *fakeKV) Eval(_ context.Context, script string, keys []string, args ...any) *kv.Cmd {
+func (f *fakeKV) Renew(_ context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.evals++
 	if f.down {
-		return kv.NewCmdResult(nil, errors.New("kv: down"))
+		return false, errors.New("kv: down")
 	}
-	mine, _ := args[0].(string)
-	cur, held := f.get(keys[0])
-
-	switch script {
-	case renewScript:
-		if held && cur != mine {
-			return kv.NewCmdResult(int64(0), nil)
-		}
-		ms, _ := args[1].(int64)
-		f.data[keys[0]] = fakeEntry{val: mine, exp: f.now.Add(time.Duration(ms) * time.Millisecond)}
-		return kv.NewCmdResult(int64(1), nil)
-
-	case releaseScript:
-		if held && cur == mine {
-			delete(f.data, keys[0])
-			return kv.NewCmdResult(int64(1), nil)
-		}
-		return kv.NewCmdResult(int64(0), nil)
+	cur, held := f.get(key)
+	if held && cur != string(value) {
+		return false, nil
 	}
-	return kv.NewCmdResult(nil, errors.New("fake kv: unknown script"))
+	f.data[key] = fakeEntry{val: string(value), exp: f.now.Add(ttl)}
+	return true, nil
+}
+
+func (f *fakeKV) Release(_ context.Context, key string, value []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.evals++
+	if f.down {
+		return errors.New("kv: down")
+	}
+	if cur, held := f.get(key); held && cur == string(value) {
+		delete(f.data, key)
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------

@@ -78,7 +78,7 @@ import (
 	"zap-proto.io/zip"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
-	dsdriver "hanzo.ai/cloud/internal/driver/datastore"
+	dsdriver "hanzo.ai/cloud/internal/driver/breaker"
 	"hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
 )

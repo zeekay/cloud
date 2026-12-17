@@ -4,6 +4,10 @@
 // does not carry them. The SDK names an interface for each and ships a local default;
 // the driver registers into it.
 //
+// The KV and the bus a plugin uses are the host's, reached over the session
+// (internal/driver/relay): a plugin holds no connection to either. The host links
+// internal/driver/pod, the real ones, instead.
+//
 // The shared backends it links are: the KV that makes counts and the live set hold across pods, the
 // pubsub cluster the bus rides on, and the ledger every debit and gate
 // is weighed against (sdk/meter bills nothing until it is registered). sdk/coord answers alone, in
@@ -14,11 +18,11 @@
 package driver
 
 import (
-	_ "hanzo.ai/cloud/internal/driver/datastore"
-	_ "hanzo.ai/cloud/internal/driver/kv"
 	_ "hanzo.ai/cloud/internal/driver/ledger"
 	_ "hanzo.ai/cloud/internal/driver/postgres"
 	_ "hanzo.ai/cloud/internal/driver/pubsub"
 	_ "hanzo.ai/cloud/internal/driver/pubsub/stream"
+	_ "hanzo.ai/cloud/internal/driver/relay/child"
 	_ "hanzo.ai/cloud/internal/driver/s3"
+	_ "hanzo.ai/cloud/internal/driver/warehouse/child"
 )

@@ -6,6 +6,7 @@
 package datastore
 
 import (
+	"hanzo.ai/cloud/internal/driver/breaker"
 	"context"
 	"errors"
 	"sync"
@@ -27,7 +28,7 @@ func TestMirrorFaultOutageBoundsFlushesLogsAndRecovers(t *testing.T) {
 		clockMu.Unlock()
 	}
 
-	b := NewBreaker(BreakerConfig{
+	b := breaker.NewBreaker(breaker.BreakerConfig{
 		BaseCooldown: 1 * time.Second,
 		MaxCooldown:  10 * time.Second,
 		JitterRatio:  0,

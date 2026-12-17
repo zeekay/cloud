@@ -70,7 +70,6 @@ import (
 	"sync"
 	"time"
 
-	kv "github.com/hanzokv/go/v9"
 	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 )
@@ -538,19 +537,15 @@ const (
 	peerMaxBody int64 = maxFrameBytes/3*4 + 64<<10
 )
 
-// KV is the slice of the Hanzo KV client the presence map uses. Narrow on
-// purpose: the presence map is three operations, and naming only those three
-// keeps the whole KV surface out of the registry's reach.
-// github.com/hanzokv/go/v9's Cmdable satisfies it, so *kv.Client and
-// *kv.ClusterClient are passed as-is.
-type KV interface {
-	Set(ctx context.Context, key string, value any, expiration time.Duration) *kv.StatusCmd
-	Get(ctx context.Context, key string) *kv.StringCmd
-	Eval(ctx context.Context, script string, keys []string, args ...any) *kv.Cmd
+// Claims is the slice of the deployment's shared values the presence map uses:
+// four operations on strings under keys. *coord.Values satisfies it, and over it
+// the host holds the connection to the KV.
+type Claims interface {
+	Set(ctx context.Context, key string, val []byte, ttl time.Duration) error
+	Get(ctx context.Context, key string) ([]byte, bool, error)
+	Renew(ctx context.Context, key string, val []byte, ttl time.Duration) (bool, error)
+	Release(ctx context.Context, key string, val []byte) error
 }
-
-// Compile-time proof that the real client fits the narrow client.
-var _ KV = kv.Cmdable(nil)
 
 // PresenceStore is the shared answer to "which replica holds this node's
 // socket". Lookup reports ErrNoSuchNode for an absent claim: to a caller, a node
@@ -589,52 +584,35 @@ func presenceKey(k NodeKey) string {
 	return presencePrefix + url.QueryEscape(k.Org) + ":" + url.QueryEscape(k.NodeID)
 }
 
-// renewScript extends or re-takes, never steals. Redis Lua yields false for a
-// missing key, which is the "re-take" arm.
-const renewScript = `local v = redis.call('get', KEYS[1])
-if v == false or v == ARGV[1] then
-  redis.call('set', KEYS[1], ARGV[1], 'PX', ARGV[2])
-  return 1
-end
-return 0`
+type kvPresence struct{ c Claims }
 
-// releaseScript deletes only our own claim. An unconditional delete loses the
-// race a node reconnecting to another replica creates: the old replica notices
-// the dead socket last, and its cleanup would erase the new owner's live claim.
-const releaseScript = `if redis.call('get', KEYS[1]) == ARGV[1] then
-  return redis.call('del', KEYS[1])
-end
-return 0`
-
-type kvPresence struct{ c KV }
-
-// NewKVPresence backs the presence map with Hanzo KV.
-func NewKVPresence(c KV) PresenceStore { return &kvPresence{c: c} }
+// NewKVPresence backs the presence map with the deployment's shared values. Renew
+// extends a claim this replica holds and re-takes one that went missing, and never
+// takes another replica's; Release drops a claim only while it is ours.
+func NewKVPresence(c Claims) PresenceStore { return &kvPresence{c: c} }
 
 func (p *kvPresence) Claim(ctx context.Context, key NodeKey, replica string, ttl time.Duration) error {
-	return p.c.Set(ctx, presenceKey(key), replica, ttl).Err()
+	return p.c.Set(ctx, presenceKey(key), []byte(replica), ttl)
 }
 
 func (p *kvPresence) Renew(ctx context.Context, key NodeKey, replica string, ttl time.Duration) error {
-	return p.c.Eval(ctx, renewScript, []string{presenceKey(key)}, replica, ttl.Milliseconds()).Err()
+	_, err := p.c.Renew(ctx, presenceKey(key), []byte(replica), ttl)
+	return err
 }
 
 func (p *kvPresence) Release(ctx context.Context, key NodeKey, replica string) error {
-	return p.c.Eval(ctx, releaseScript, []string{presenceKey(key)}, replica).Err()
+	return p.c.Release(ctx, presenceKey(key), []byte(replica))
 }
 
 func (p *kvPresence) Lookup(ctx context.Context, key NodeKey) (string, error) {
-	v, err := p.c.Get(ctx, presenceKey(key)).Result()
-	if errors.Is(err, kv.Nil) {
-		return "", ErrNoSuchNode
-	}
+	v, ok, err := p.c.Get(ctx, presenceKey(key))
 	if err != nil {
 		return "", err
 	}
-	if v == "" {
+	if !ok || len(v) == 0 {
 		return "", ErrNoSuchNode
 	}
-	return v, nil
+	return string(v), nil
 }
 
 // Run keeps this replica's claims alive until ctx ends, then drops them.

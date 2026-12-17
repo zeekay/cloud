@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	dsdriver "hanzo.ai/cloud/internal/driver/datastore"
+	dsdriver "hanzo.ai/cloud/internal/driver/breaker"
 	"hanzo.ai/o11y/pkg/zapmetricreceiver"
 	luxlog "github.com/luxfi/log"
 )

@@ -13,16 +13,14 @@ import (
 	"hanzo.ai/cloud/sdk/coord"
 )
 
-// A process that links this package carries the bus on the cluster
-// CLOUD_PUBSUB_URL names.
-func init() {
-	coord.Register(coord.Driver{Bus: func(url, name string) (coord.Bus, error) {
-		b, err := newNATSBus(url, name)
-		if err != nil {
-			return nil, err
-		}
-		return b, nil
-	}})
+// NewBus carries the coord bus on the cluster url names. The pod's host registers
+// it (internal/driver/pod); a plugin reaches the bus through the host.
+func NewBus(url, name string) (coord.Bus, error) {
+	b, err := newNATSBus(url, name)
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
 }
 
 // natsBus carries the bus on the deployment's shared hanzoai/pubsub cluster (NATS core

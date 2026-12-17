@@ -10,8 +10,8 @@ import (
 	"errors"
 	"time"
 
-	kv "github.com/hanzokv/go/v9"
 	"golang.org/x/sync/singleflight"
+	"hanzo.ai/cloud/sdk/coord"
 )
 
 const (
@@ -45,49 +45,51 @@ type KVStatus struct {
 	Error string `json:"error,omitempty"`
 }
 
-// HanzoKV implements KVStore over github.com/hanzokv/go/v9.
+// HanzoKV implements KVStore over the deployment's shared values: the host holds
+// the connection to Hanzo KV, and this reaches it over the session.
 type HanzoKV struct {
-	client *kv.Client
+	v *coord.Values
 }
 
-// NewHanzoKV connects to Hanzo KV at rawURL; an empty or invalid URL returns nil
-// (cold-cache mode: all reads fall straight through to Datastore).
-func NewHanzoKV(rawURL string) *HanzoKV {
-	if rawURL == "" {
+// errMiss is Get's answer for a key nothing holds.
+var errMiss = errors.New("analytics: no such cache entry")
+
+// NewHanzoKV opens analytics' values on c, or answers nil when the deployment
+// shares no KV (cold-cache mode: all reads fall straight through to Datastore).
+func NewHanzoKV(c *coord.Coord) *HanzoKV {
+	v := c.Values("analytics")
+	if v == nil {
 		return nil
 	}
-	opt, err := kv.ParseURL(rawURL)
-	if err != nil {
-		return nil
-	}
-	opt.DialTimeout = 1500 * time.Millisecond
-	opt.ReadTimeout = 1500 * time.Millisecond
-	opt.WriteTimeout = 1500 * time.Millisecond
-	return &HanzoKV{client: kv.NewClient(opt)}
+	return &HanzoKV{v: v}
 }
 
 // Get fetches raw bytes from Hanzo KV.
 func (h *HanzoKV) Get(ctx context.Context, key string) ([]byte, error) {
-	if h == nil || h.client == nil {
+	if h == nil || h.v == nil {
 		return nil, errors.New("kv not configured")
 	}
-	return h.client.Get(ctx, key).Bytes()
+	b, ok, err := h.v.Get(ctx, key)
+	if err == nil && !ok {
+		err = errMiss
+	}
+	return b, err
 }
 
 // Set stores raw bytes in Hanzo KV with ttl.
 func (h *HanzoKV) Set(ctx context.Context, key string, val []byte, ttl time.Duration) error {
-	if h == nil || h.client == nil {
+	if h == nil || h.v == nil {
 		return errors.New("kv not configured")
 	}
-	return h.client.Set(ctx, key, val, ttl).Err()
+	return h.v.Set(ctx, key, val, ttl)
 }
 
 // Ping verifies Hanzo KV reachability.
 func (h *HanzoKV) Ping(ctx context.Context) error {
-	if h == nil || h.client == nil {
+	if h == nil || h.v == nil {
 		return errors.New("kv not configured")
 	}
-	return h.client.Ping(ctx).Err()
+	return h.v.Ping(ctx)
 }
 
 // Cache is the Hanzo KV acceleration layer with versioned keys, in-process

@@ -10,8 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/cloud/datastore"
 	"hanzo.ai/cloud/internal/driver/postgres"
+	"hanzo.ai/cloud/internal/driver/relay"
+	"hanzo.ai/cloud/internal/driver/warehouse"
 	"hanzo.ai/cloud/internal/session"
+	"hanzo.ai/cloud/manifest"
+	"hanzo.ai/cloud/sdk/coord"
 	"zap-proto.io/zip"
 )
 
@@ -24,7 +29,7 @@ const childStreams = 1024
 // child has to this host, and the services on it. A child is named by the process the
 // kernel says is on the socket, matched to the process zip started for it, so it is
 // never a claim the child makes. The listener closes with ctx.
-func startSession(ctx context.Context, app *zip.App, refs *session.RefTable) error {
+func startSession(ctx context.Context, app *zip.App, refs *session.RefTable, co *coord.Coord) error {
 	dir := strings.TrimSpace(os.Getenv("ZIP_RUNTIME_DIR"))
 	if dir == "" {
 		return errors.New("session: no runtime directory")
@@ -48,6 +53,10 @@ func startSession(ctx context.Context, app *zip.App, refs *session.RefTable) err
 		MaxStreams: childStreams,
 	})
 	postgres.Serve(srv, refs)
+	warehouse.New(datastore.Store(), manifest.WarehouseSystem).Serve(srv)
+	if b, bus := co.Backing(); b != nil {
+		relay.New(b, bus, co.Prefix(), manifest.KVSpaces).Serve(srv)
+	}
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()

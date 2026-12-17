@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	dsdriver "hanzo.ai/cloud/internal/driver/datastore"
+	dsdriver "hanzo.ai/cloud/internal/driver/breaker"
 	luxlog "github.com/luxfi/log"
 )
 

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	dsdriver "hanzo.ai/cloud/internal/driver/datastore"
+	dsdriver "hanzo.ai/cloud/internal/driver/breaker"
 	"hanzo.ai/o11y/pkg/zapmetricreceiver"
 )
 

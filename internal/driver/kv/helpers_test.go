@@ -74,7 +74,7 @@ func valkey(t testing.TB, args ...string) (string, func()) {
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		for range 1000 { // ten seconds: a loaded machine starts it slowly
+		for range 6000 { // a minute: a machine at many times its cores starts it in tens of seconds
 			if c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port)); err == nil {
 				c.Close()
 				return

@@ -31,6 +31,7 @@ import (
 	"time"
 
 	datastore "github.com/hanzo-ds/go"
+	"hanzo.ai/cloud/internal/driver/breaker"
 	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/audit"
 	luxlog "github.com/luxfi/log"
@@ -57,7 +58,7 @@ type mirror struct {
 	dropped    atomic.Int64
 	lastDropNs atomic.Int64
 	flushFn    func(context.Context, []audit.Record) error
-	breaker    *Breaker
+	breaker    *breaker.Breaker
 	flushEvery time.Duration
 	batchMax   int
 }
@@ -140,7 +141,7 @@ func New(log luxlog.Logger) (audit.Mirror, error) {
 type mirrorConfig struct {
 	flushEvery time.Duration
 	batchMax   int
-	breaker    *Breaker
+	breaker    *breaker.Breaker
 }
 
 func newMirror(conn datastore.Conn, table string, log luxlog.Logger, flushFn func(context.Context, []audit.Record) error) *mirror {
@@ -155,7 +156,7 @@ func newMirrorWithConfig(conn datastore.Conn, table string, log luxlog.Logger, f
 		cfg.batchMax = mirrorBatchMax
 	}
 	if cfg.breaker == nil {
-		cfg.breaker = sharedBreaker
+		cfg.breaker = breaker.DefaultBreaker()
 	}
 	m := &mirror{
 		conn:       conn,

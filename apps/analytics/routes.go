@@ -9,7 +9,7 @@ import (
 
 	"hanzo.ai/cloud/datastore"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/cloud/sdk/env"
+	"hanzo.ai/cloud/sdk/coord"
 	"zap-proto.io/zip"
 )
 
@@ -17,7 +17,7 @@ import (
 type Config struct {
 	// Backend is the read-only Datastore backend (defaults to DatastoreBackend).
 	Backend Backend
-	// KV is the Hanzo KV store (defaults to NewHanzoKV(KV_URL)).
+	// KV is the Hanzo KV store (defaults to the deployment's shared values).
 	KV KVStore
 	// MaxConcurrentQueries caps concurrent Datastore reads (defaults to MaxConcurrentQueries).
 	MaxConcurrentQueries int
@@ -98,10 +98,8 @@ func Routes(app cloud.Router, deps cloud.Deps) *Service {
 		}
 	}()
 	var kvStore KVStore
-	if rawKV := env.Or("KV_URL", ""); rawKV != "" {
-		if hkv := NewHanzoKV(rawKV); hkv != nil {
-			kvStore = hkv
-		}
+	if hkv := NewHanzoKV(coord.Default()); hkv != nil {
+		kvStore = hkv
 	}
 	s := NewService(Config{
 		Backend: DatastoreBackend{},
