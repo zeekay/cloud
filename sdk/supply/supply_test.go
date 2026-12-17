@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/sdk/bus"
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"hanzo.ai/cloud/sdk/bus"
 )
 
 // reader is the one metric reader every test in this package reads, installed

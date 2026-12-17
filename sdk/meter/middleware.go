@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"strings"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/geo"
-	"hanzo.ai/account"
 )
 
 // Identity headers minted by the Hanzo gateway (the trust boundary). A product

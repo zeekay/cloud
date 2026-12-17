@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/internal/driver/kv/kvtest"
 	"hanzo.ai/cloud/internal/driver/postgres"
 	"hanzo.ai/cloud/internal/sqltest"
@@ -39,7 +40,6 @@ import (
 	tasksworkflow "hanzo.ai/tasks/pkg/sdk/workflow"
 	tasksengine "hanzo.ai/tasks/pkg/tasks"
 	taskstore "hanzo.ai/tasks/pkg/tasks/store"
-	luxlog "github.com/luxfi/log"
 )
 
 const (

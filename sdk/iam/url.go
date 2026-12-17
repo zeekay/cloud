@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"hanzo.ai/cloud/sdk/brand"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
+	"hanzo.ai/cloud/sdk/brand"
 
 	"hanzo.ai/cloud/sdk/env"
 )

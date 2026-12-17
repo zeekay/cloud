@@ -233,7 +233,7 @@ var paidVendor = map[string]string{
 // A LITERAL PREFIX, matched inside any string, so a URL built by concatenation or
 // carried on an env default is caught the same way as a bare constant.
 var capacity = map[string]string{
-	"crawl.hanzo.svc": "the render pod — a headless browser per page",
+	"crawl.hanzo.svc":              "the render pod — a headless browser per page",
 	"zrok-controller.hanzo-zt.svc": "the share fabric — a public ingress tunnel held open per share",
 	// A peer reached over the plane BY NAME has no address literal; the import of
 	// its typed client is the literal. client/auto's one op runs a connector
@@ -288,7 +288,7 @@ var freeOfVendor = map[string]string{
 	// connectors that really are free. Only the piece run and the render cost, and
 	// each already carries its own price.
 	"framework:hanzo.ai/cloud/client/auto": "knowledge reserves the connector run's fee in afford() before auto's runtime is asked, and debits it in charge()",
-	"provider:studio:8188":                             "content is the sole meter for a studio render: the org is gated before the GPU compute and 402d when short",
+	"provider:studio:8188":                 "content is the sole meter for a studio render: the org is gated before the GPU compute and 402d when short",
 
 	// NOT A VENDOR. apps/kms's newAttest asks the cluster API who is on the
 	// other end of its socket, through the pod's OWN mounted service account —

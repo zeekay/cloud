@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"zap-proto.io/zip"
 	"go.opentelemetry.io/otel/codes"
+	"zap-proto.io/zip"
 )
 
 // A RETURNED error and a WRITTEN response reach the tracing middleware in

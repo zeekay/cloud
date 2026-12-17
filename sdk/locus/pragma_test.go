@@ -4,8 +4,8 @@ import (
 	"database/sql"
 	"testing"
 
-	_ "hanzo.ai/cloud/sdk/kit/master"
 	"hanzo.ai/cek"
+	_ "hanzo.ai/cloud/sdk/kit/master"
 	"hanzo.ai/namespace"
 	_ "hanzo.ai/sqlite"
 )

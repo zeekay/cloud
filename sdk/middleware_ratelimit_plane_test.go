@@ -22,9 +22,9 @@ import (
 
 	"hanzo.ai/cloud/client/commerce"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk/kit"
-	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 )
 

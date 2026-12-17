@@ -35,8 +35,8 @@ import (
 	"context"
 	"time"
 
-	"hanzo.ai/cek"
 	"github.com/luxfi/kms/pkg/store/mpcrek"
+	"hanzo.ai/cek"
 )
 
 // MasterEnv carries the base64 32-byte data-plane master. It is NOT scrubbed:

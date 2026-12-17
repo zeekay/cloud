@@ -26,10 +26,10 @@ import (
 	"strings"
 	"testing"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/ha"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
 )
 
 func testLog() luxlog.Logger { return luxlog.New("shardtest") }

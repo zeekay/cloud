@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"hanzo.ai/orm/tenant"
 	luxlog "github.com/luxfi/log"
+	"hanzo.ai/orm/tenant"
 
 	"hanzo.ai/namespace"
 )

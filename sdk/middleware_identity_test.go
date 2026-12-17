@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/authz"
+	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 )
 

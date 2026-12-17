@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"testing"
 
-	"hanzo.ai/cloud/manifest"
 	"github.com/valyala/fasthttp"
+	"hanzo.ai/cloud/manifest"
 	zaphttp "zap-proto.io/http"
 	"zap-proto.io/zip"
 )

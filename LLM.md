@@ -59,6 +59,18 @@ make hooks    # git config core.hooksPath .githooks (public-only pre-push guard)
 
 Beside it: `sdk/driver/{postgres,kv,s3}` (the hanzo-sql, KV and object-store backends; `postgres.Declare` names the subsystems that live on hanzo-sql), and the test kits `sdk/sqltest`, `sdk/sqlcheck`, `sdk/driver/kv/kvtest`, `sdk/coord/coordtest`. Tests that exercise a billing ledger, the private app registry or the private host live with those.
 
+## Egress: a plugin makes no connection of its own
+
+A gated plugin's outbound HTTP goes to the host over its session (`sdk/egress`: an `http.RoundTripper` that writes each request onto one session stream and streams both bodies as length-prefixed chunks; an upgrade turns the stream raw). The host's `internal/egress.Gate` serves the stream.
+
+- **Who.** The child is the session's: the app the host's own record of the process names. The tenant and user are the verified request the child is serving: the host issues a reference for it (`session.RefTable.Issue`), the child opens the stream with it (`session.WithRef`), and the session resolves it to a `session.Caller`. A stream with no caller, or one whose reference is unknown, another app's, expired or revoked, is refused. The head has no org field.
+- **What.** `manifest/egress.go` is the policy: exact hosts (or `*.` / `*` labels), in-flight bounds per app and per tenant, upgrade protocols (none by default), credentials the host adds. No row admits every host. A destination a customer owns is admitted only when `Gate.Grants` confirms that tenant's connector names that host and method. CONNECT and TRACE, a Host that is not the URL's authority, and any upgrade not listed are refused. The upstream is `hanzo.ai/outbound`'s dialer, which refuses non-public addresses at the connect (so DNS rebinding fails); no redirect is followed for the child; certificates are verified.
+- **Credentials.** `Inject.Secret` may contain `{org}`; it is resolved for the verified org and app, sent only over https, cached under org, app and reference for seconds, and `Gate.Revoke` drops it and ends the calls that hold it.
+- **Records.** One `Call` per call: child, verified org, user, request id, method, host, status, bytes, time, reuse. Never path, query, headers or bodies. Metrics for all; the audit chain for all (`Audit.All`).
+- **Gating.** `egress.InstallRuntime(apps...)` runs at plugin start (`listenAll`) and replaces `http.DefaultTransport` only when every app the process serves has a row in `manifest.Egress`. `go run ./cmd/egress -ungated` lists the apps with none: they keep their own connections, and each is on `egress.allow` until it has a real policy.
+- **Enforcement.** `go run ./cmd/egress` fails on a plugin that dials, listens, speaks TLS, opens a database, bus or mail connection, runs a network tool, or links crypto/tls or a driver, unless `egress.allow` lists it. The file only shrinks. It is an inventory, not a sandbox: a runtime block (no network namespace, no `connect` outside the session socket, no child exec) is what makes the rule hold; see the PR.
+- A private target (a sibling service) is not egress: the gate refuses it. Reach it as a plane op.
+
 ## Apps: one source each
 
 An app under `apps/<name>` imports zip, the standard library and public modules, and nothing of its host: not `github.com/hanzoai/cloud` itself and not another of this repo's packages (`apps/imports_test.go` fails the build on one). It exports `Mount(app *zip.App, ...) error`, taking the router and exactly what it reads from its host, and `apps.Wire()` adapts `cloud.Deps` to that. An app written this way mounts unchanged in any host that hands it those values, which is how the private build runs the same source.

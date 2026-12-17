@@ -35,11 +35,11 @@ import (
 	"hanzo.ai/decimal"
 	hz "hanzo.ai/money"
 
+	luxlog "github.com/luxfi/log"
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/sdk/infer"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/account"
-	luxlog "github.com/luxfi/log"
 )
 
 // AIMeterProvider is the commerce provider/service label every inference debit

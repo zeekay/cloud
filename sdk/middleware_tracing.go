@@ -18,12 +18,12 @@ import (
 	"strings"
 	"time"
 
-	"zap-proto.io/zip"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
+	"zap-proto.io/zip"
 )
 
 // TracerName is the instrumentation scope for cloud's HTTP request spans. It is

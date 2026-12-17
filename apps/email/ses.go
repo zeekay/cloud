@@ -19,6 +19,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"hanzo.ai/cloud/sdk/egress"
 )
 
 // SES implements Amazon Simple Email Service (SES v2) outbound email dispatch
@@ -214,7 +216,7 @@ func (s *SES) SendWithID(ctx context.Context, subject, body string) (string, err
 	}
 	reqURL := strings.TrimRight(baseURL, "/") + "/v2/email/outbound-emails"
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(rawJSON))
+	req, err := http.NewRequestWithContext(s.reach(ctx), http.MethodPost, reqURL, bytes.NewReader(rawJSON))
 	if err != nil {
 		return "", fmt.Errorf("ses: build request: %w", err)
 	}
@@ -256,6 +258,15 @@ type sesAccount struct {
 	SendingEnabled          bool `json:"SendingEnabled"`
 }
 
+// reach marks a call to an endpoint the org entered, which the host admits only when
+// the org's connector names it; the region's own address needs no mark.
+func (s *SES) reach(ctx context.Context) context.Context {
+	if s.endpoint != "" {
+		return egress.Tenant(ctx)
+	}
+	return ctx
+}
+
 // Account reads the account's sending limits from SES (GET /v2/email/account).
 func (s *SES) Account(ctx context.Context) (*sesAccount, error) {
 	if s.accessKeyID == "" || s.secretAccessKey == "" {
@@ -265,7 +276,7 @@ func (s *SES) Account(ctx context.Context) (*sesAccount, error) {
 	if base == "" {
 		base = fmt.Sprintf("https://email.%s.amazonaws.com", s.region)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/v2/email/account", nil)
+	req, err := http.NewRequestWithContext(s.reach(ctx), http.MethodGet, strings.TrimRight(base, "/")+"/v2/email/account", nil)
 	if err != nil {
 		return nil, fmt.Errorf("ses: build request: %w", err)
 	}

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hanzo.ai/cloud/sdk/egress"
 )
 
 const defaultSendGridEndpoint = "https://api.sendgrid.com/v3/mail/send"
@@ -70,6 +72,15 @@ func NewSendGrid(creds map[string]string, to []string) *SendGrid {
 		receivers:  append([]string(nil), to...),
 		httpClient: &http.Client{Timeout: 15 * time.Second},
 	}
+}
+
+// reach marks a call to an endpoint the org entered, which the host admits only when
+// the org's connector names it; the vendor's own address needs no mark.
+func (s *SendGrid) reach(ctx context.Context) context.Context {
+	if s.endpoint != defaultSendGridEndpoint {
+		return egress.Tenant(ctx)
+	}
+	return ctx
 }
 
 // AddReceivers appends recipient addresses to the SendGrid sender.
@@ -237,7 +248,7 @@ func (s *SendGrid) SendWithID(ctx context.Context, subject, body string) (string
 		return "", fmt.Errorf("sendgrid: marshal request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.endpoint, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(s.reach(ctx), http.MethodPost, s.endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return "", fmt.Errorf("sendgrid: build request: %w", err)
 	}
@@ -278,7 +289,7 @@ func (s *SendGrid) Credits(ctx context.Context) (*sgCredits, error) {
 		return nil, errors.New("sendgrid: missing api-key")
 	}
 	base := strings.TrimSuffix(strings.TrimRight(s.endpoint, "/"), "/mail/send")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/user/credits", nil)
+	req, err := http.NewRequestWithContext(s.reach(ctx), http.MethodGet, base+"/user/credits", nil)
 	if err != nil {
 		return nil, fmt.Errorf("sendgrid: build request: %w", err)
 	}

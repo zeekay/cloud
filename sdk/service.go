@@ -19,9 +19,9 @@ import (
 	"hanzo.ai/cloud/sdk/secret"
 	"net/http"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/tenure"
-	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 )
 

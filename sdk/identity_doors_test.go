@@ -34,9 +34,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/valyala/fasthttp"
 	"hanzo.ai/cloud/sdk/kit"
 	"hanzo.ai/cloud/sdk/principal"
-	"github.com/valyala/fasthttp"
 	"zap-proto.io/zip"
 )
 

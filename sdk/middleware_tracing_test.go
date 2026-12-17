@@ -20,12 +20,12 @@ import (
 	"testing"
 	"time"
 
-	"zap-proto.io/zip"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
+	"zap-proto.io/zip"
 )
 
 // newRecordingTracer wires httpTracer to an in-memory SpanRecorder so a test can

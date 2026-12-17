@@ -54,12 +54,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"hanzo.ai/cloud/sdk/bus"
-	"hanzo.ai/cloud/sdk/env"
-	"zap-proto.io/zip"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"hanzo.ai/cloud/sdk/bus"
+	"hanzo.ai/cloud/sdk/env"
+	"zap-proto.io/zip"
 )
 
 // Code is the machine-readable reason a provider budget stop is answered under.

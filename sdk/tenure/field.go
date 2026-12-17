@@ -79,9 +79,9 @@ import (
 	"maps"
 	"strings"
 
+	"golang.org/x/crypto/chacha20poly1305"
 	"hanzo.ai/cek"
 	"hanzo.ai/namespace"
-	"golang.org/x/crypto/chacha20poly1305"
 )
 
 // The refusals. Each wraps with the table and column, never the value or the bytes.

@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"hanzo.ai/cloud/sdk/spec"
 	luxlog "github.com/luxfi/log"
+	"hanzo.ai/cloud/sdk/spec"
 	"zap-proto.io/zip"
 )
 

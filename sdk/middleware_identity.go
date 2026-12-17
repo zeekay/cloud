@@ -49,10 +49,10 @@ import (
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
+	luxlog "github.com/luxfi/log"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/authz"
-	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 )
 

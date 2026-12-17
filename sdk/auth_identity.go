@@ -35,10 +35,10 @@ import (
 	"sync"
 	"time"
 
-	"hanzo.ai/cloud/sdk/brand"
-	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/authz"
 	"hanzo.ai/authz/edge"
+	"hanzo.ai/cloud/sdk/brand"
+	"hanzo.ai/cloud/sdk/principal"
 
 	"hanzo.ai/cloud/sdk/scrub"
 )

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/sdk/infer"
 	"hanzo.ai/account"
+	"hanzo.ai/cloud/sdk/infer"
 )
 
 func TestMeteredAI_PerTokenDebitNamesItsRun(t *testing.T) {

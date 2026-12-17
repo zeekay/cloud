@@ -26,13 +26,13 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/apps/gateway/edge"
 	"hanzo.ai/cloud/internal/host"
 	cloud "hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/coord/coordtest"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 

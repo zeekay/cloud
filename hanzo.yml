@@ -57,6 +57,12 @@ test:
       export GOWORK=off CGO_ENABLED=0
       go test ./cmd/license
       go run ./cmd/license ./cmd/cloud ./plugin/...
+  - name: egress
+    run: |
+      set -euo pipefail
+      export GOWORK=off CGO_ENABLED=0
+      go test ./cmd/egress ./sdk/egress/... ./internal/egress
+      go run ./cmd/egress
   - name: generated-current
     run: |
       set -euo pipefail

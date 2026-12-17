@@ -21,10 +21,10 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/manifest"
-	"hanzo.ai/cloud/sdk/principal"
 	"github.com/valyala/fasthttp"
 	"github.com/valyala/fasthttp/fasthttputil"
+	"hanzo.ai/cloud/manifest"
+	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 )
 

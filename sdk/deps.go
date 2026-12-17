@@ -6,9 +6,9 @@ import (
 	"os"
 	"strings"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/ha"
-	luxlog "github.com/luxfi/log"
 
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/infer"

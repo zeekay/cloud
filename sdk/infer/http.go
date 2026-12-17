@@ -16,14 +16,14 @@ import (
 	"strings"
 	"time"
 
-	"hanzo.ai/cloud/sdk/iam"
-	"hanzo.ai/cloud/sdk/supply"
 	openai "github.com/hanzoai/go-openai"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/oauth2"
+	"hanzo.ai/cloud/sdk/iam"
+	"hanzo.ai/cloud/sdk/supply"
 )
 
 // aiTracer emits the LLM/agent GenAI spans (OTel gen_ai.* semantic conventions)

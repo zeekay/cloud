@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"hanzo.ai/cloud/internal/sqltest"
-	"hanzo.ai/cek"
-	"hanzo.ai/namespace"
 	"golang.org/x/crypto/chacha20poly1305"
+	"hanzo.ai/cek"
+	"hanzo.ai/cloud/internal/sqltest"
+	"hanzo.ai/namespace"
 )
 
 func rootKey(b byte) []byte { return bytes.Repeat([]byte{b}, keyLen) }

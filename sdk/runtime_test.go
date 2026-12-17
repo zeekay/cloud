@@ -69,7 +69,6 @@ func (d *debits) len() int {
 	return len(d.rows)
 }
 
-
 // TestRuntimeCostIsTheRateTimesTheHours reads the conversion in ONE direction
 // against arithmetic tied to the rate.
 //

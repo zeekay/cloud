@@ -241,8 +241,11 @@ func (p StoragePolicy) Evaluate(freeBytes, totalBytes uint64, prevTier PressureT
 }
 
 var (
-	pathPressureMu      sync.Mutex
-	pathPressureState   = map[string]struct{ tier PressureTier; tracker *GrowthTracker }{}
+	pathPressureMu    sync.Mutex
+	pathPressureState = map[string]struct {
+		tier    PressureTier
+		tracker *GrowthTracker
+	}{}
 )
 
 // CheckStoragePressurePath samples filesystem capacity via statfs and evaluates

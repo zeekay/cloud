@@ -152,4 +152,3 @@ func TestUseIsTheVerbThatComposesBothWays(t *testing.T) {
 		}
 	}
 }
-

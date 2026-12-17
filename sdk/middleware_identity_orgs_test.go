@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/authz"
+	"hanzo.ai/cloud/sdk/principal"
 )
 
 // The membership set has to CROSS the boundary, or a surface that offers a

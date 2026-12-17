@@ -1,0 +1,180 @@
+# What a plugin still does for itself that the egress rule forbids (cmd/egress).
+# One line per place: a directory and the kinds found there. This file only shrinks:
+# a breach not listed fails the build, and so does a listed kind that is gone.
+# Fix the code, then delete the word. Kinds are explained in cmd/egress/doc.go.
+apps/ai listen sql
+apps/base listen
+apps/books tls transport
+apps/commerce capture
+apps/deploy exec
+apps/dev dial tls
+apps/event driver
+apps/git exec listen
+apps/ingress listen tls
+apps/kms tls transport
+apps/kv driver
+apps/mq driver
+apps/node transport
+apps/o11y capture sql
+apps/p2pnet dial listen tls
+apps/platform capture exec vendor
+apps/plugin transport
+apps/provider capture vendor
+apps/pubsub driver listen
+apps/reward dial transport
+apps/sandbox listen transport
+apps/share dial transport
+apps/sovereignty dial transport
+apps/sync exec
+internal/driver tls
+internal/driver/datastore tls
+internal/driver/kv/kvtest dial exec listen
+internal/driver/ledger driver
+internal/driver/postgres driver sql
+internal/driver/pq tls
+internal/driver/pubsub driver
+internal/driver/pubsub/stream driver
+plugin/account link-nats link-pg link-tls
+plugin/ad link-nats link-pg link-smtp link-tls
+plugin/admission link-nats link-pg link-tls
+plugin/affiliate link-nats link-pg link-tls
+plugin/agent link-nats link-pg link-smtp link-tls
+plugin/ai link-aws link-nats link-pg link-tls link-ws
+plugin/allowance link-nats link-pg link-tls
+plugin/amqp link-nats link-pg link-tls
+plugin/analytics link-nats link-pg link-tls
+plugin/ask link-nats link-pg link-tls
+plugin/audit link-nats link-pg link-tls
+plugin/author link-nats link-pg link-tls
+plugin/authz link-nats link-pg link-tls
+plugin/auto link-nats link-pg link-smtp link-tls
+plugin/base link-nats link-pg link-smtp link-tls
+plugin/benchmark link-nats link-pg link-tls
+plugin/billing link-nats link-pg link-smtp link-tls
+plugin/blueprint link-nats link-pg link-tls
+plugin/bot link-nats link-pg link-tls
+plugin/campaign link-nats link-pg link-smtp link-tls
+plugin/captable link-nats link-pg link-tls
+plugin/catalog link-nats link-pg link-smtp link-tls
+plugin/ci link-nats link-pg link-tls
+plugin/cloudflare link-nats link-pg link-smtp link-tls
+plugin/code link-nats link-pg link-tls
+plugin/commerce link-nats link-pg link-smtp link-tls
+plugin/company link-nats link-pg link-smtp link-tls link-ws
+plugin/compliance link-nats link-pg link-tls
+plugin/compute link-nats link-pg link-smtp link-tls
+plugin/content link-nats link-pg link-tls
+plugin/crawl link-nats link-pg link-tls
+plugin/cyber link-nats link-pg link-tls
+plugin/dataroom link-nats link-pg link-tls
+plugin/dataset link-nats link-pg link-tls
+plugin/deploy link-nats link-pg link-tls
+plugin/destination link-nats link-pg link-smtp link-tls
+plugin/devices link-nats link-pg link-tls
+plugin/dns link-nats link-pg link-tls
+plugin/domain link-nats link-pg link-tls
+plugin/edge link-nats link-pg link-smtp link-tls
+plugin/email link-nats link-pg link-smtp link-tls
+plugin/engine link-nats link-pg link-tls
+plugin/entitlement link-nats link-pg link-tls
+plugin/environment link-nats link-pg link-tls
+plugin/esign link-nats link-pg link-tls
+plugin/eval link-nats link-pg link-tls
+plugin/event link-nats link-pg link-smtp link-tls
+plugin/exec link-nats link-pg link-tls
+plugin/experiment link-nats link-pg link-smtp link-tls
+plugin/explorer link-nats link-pg link-tls
+plugin/finance link-nats link-pg link-tls
+plugin/flag link-nats link-pg link-tls
+plugin/flow link-nats link-pg link-tls
+plugin/form link-nats link-pg link-tls
+plugin/framework link-nats link-pg link-tls
+plugin/function link-nats link-pg link-tls
+plugin/gateway link-nats link-pg link-tls
+plugin/git link-nats link-pg link-smtp link-tls
+plugin/graph link-nats link-pg link-tls
+plugin/guide link-nats link-pg link-smtp link-tls
+plugin/help link-nats link-pg link-tls
+plugin/iam link-nats link-pg link-tls
+plugin/index link-nats link-pg link-tls
+plugin/ingress link-nats link-pg link-tls
+plugin/kafka link-nats link-pg link-tls
+plugin/kms link-nats link-pg link-tls
+plugin/kmsreseal exec link-pg link-tls
+plugin/knowledge link-nats link-pg link-tls
+plugin/kv link-nats link-pg link-tls
+plugin/label link-nats link-pg link-tls
+plugin/leaderboard link-nats link-pg link-tls
+plugin/legal link-nats link-pg link-tls
+plugin/library link-nats link-pg link-tls
+plugin/link link-nats link-pg link-smtp link-tls
+plugin/lsp link-nats link-pg link-tls
+plugin/market link-nats link-pg link-tls
+plugin/marketplace link-nats link-pg link-tls
+plugin/meet link-nats link-pg link-tls
+plugin/metrics link-nats link-pg link-tls
+plugin/ml link-nats link-pg link-tls
+plugin/mq link-nats link-pg link-tls
+plugin/network link-nats link-pg link-tls
+plugin/node link-nats link-pg link-tls
+plugin/notify link-nats link-pg link-smtp link-tls
+plugin/o11y link-aws link-nats link-pg link-smtp link-tls link-ws
+plugin/patent link-nats link-pg link-tls
+plugin/patrol link-nats link-pg link-tls
+plugin/platform link-nats link-pg link-tls
+plugin/plugins link-nats link-pg link-tls
+plugin/pref link-nats link-pg link-tls
+plugin/principal link-nats link-pg link-tls
+plugin/project link-nats link-pg link-smtp link-tls
+plugin/prompt link-nats link-pg link-tls
+plugin/provider link-nats link-pg link-smtp link-tls
+plugin/provisioning link-nats link-pg link-tls
+plugin/pubsub link-nats link-pg link-tls
+plugin/reference link-nats link-pg link-tls
+plugin/referral link-nats link-pg link-tls
+plugin/registry link-nats link-pg link-tls
+plugin/research link-nats link-pg link-tls
+plugin/review link-nats link-pg link-tls
+plugin/reward link-nats link-pg link-tls
+plugin/s3 dial link-aws link-nats link-pg link-tls listen
+plugin/sandbox link-nats link-pg link-tls link-ws
+plugin/sbom link-nats link-pg link-tls
+plugin/search link-nats link-pg link-tls
+plugin/security link-nats link-pg link-tls
+plugin/seo link-nats link-pg link-tls
+plugin/settings link-nats link-pg link-tls
+plugin/share link-nats link-pg link-tls
+plugin/skills link-nats link-pg link-tls
+plugin/smoke link-tls
+plugin/social link-nats link-pg link-tls
+plugin/space link-nats link-pg link-tls
+plugin/standing link-nats link-pg link-tls
+plugin/studio link-nats link-pg link-tls
+plugin/sync link-nats link-pg link-tls
+plugin/task link-nats link-pg link-tls
+plugin/tax link-nats link-pg link-tls
+plugin/taxonomy link-nats link-pg link-tls
+plugin/team link-nats link-pg link-smtp link-tls
+plugin/tel link-nats link-pg link-tls
+plugin/template link-nats link-pg link-tls
+plugin/tool link-nats link-pg link-tls
+plugin/train link-nats link-pg link-tls
+plugin/translate link-nats link-pg link-tls
+plugin/transport link-nats link-pg link-tls
+plugin/treasury link-nats link-pg link-tls link-ws
+plugin/triage link-nats link-pg link-smtp link-tls
+plugin/trust link-nats link-pg link-tls
+plugin/usage link-nats link-pg link-tls
+plugin/validator link-nats link-pg link-tls link-ws
+plugin/wallet link-nats link-pg link-tls
+plugin/web3 link-nats link-pg link-tls
+plugin/webhook link-nats link-pg link-smtp link-tls
+plugin/websearch link-nats link-pg link-tls
+plugin/workflow link-nats link-pg link-tls
+plugin/world link-nats link-pg link-tls
+plugin/worlds link-nats link-pg link-tls
+plugin/x402 link-nats link-pg link-tls
+sdk dial
+sdk/botauth capture
+sdk/coord tls
+sdk/plane dial

@@ -17,9 +17,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/env"
-	luxlog "github.com/luxfi/log"
 )
 
 // Member is one live pod: its stable id and the address its peers dial. It is the

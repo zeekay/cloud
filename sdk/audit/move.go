@@ -23,10 +23,10 @@ import (
 	"io"
 	"time"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
 )
 
 // moveRetry is how long the background move waits after an attempt that did not finish

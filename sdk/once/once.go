@@ -12,9 +12,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/tenure"
-	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 )
 

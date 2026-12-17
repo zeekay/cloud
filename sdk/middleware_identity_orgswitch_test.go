@@ -26,8 +26,8 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/authz"
+	"hanzo.ai/cloud/sdk/meter"
 	"zap-proto.io/zip"
 )
 
