@@ -102,6 +102,11 @@ type remoteConn struct {
 	seq   uint32
 	bad   atomic.Bool
 	once  sync.Once
+	// txRef is the reference the open transaction was begun under. The transaction is
+	// one caller's, so a statement inside it that carries no reference of its own
+	// (a migration that runs on the context it was handed, not the one it began with)
+	// is that caller's too. It is empty outside a transaction.
+	txRef string
 }
 
 // ErrOutcomeUnknown is what a statement answers when its connection to the host ended
@@ -141,7 +146,9 @@ func (c *remoteConn) call(ctx context.Context, m msg) (msg, error) {
 	if err := ctx.Err(); err != nil {
 		return msg{}, err
 	}
-	m.ref = refOf(ctx)
+	if m.ref = refOf(ctx); m.ref == "" {
+		m.ref = c.txRef
+	}
 	seq, err := c.send(ctx, m)
 	if err != nil {
 		return msg{}, err
@@ -192,6 +199,7 @@ func (c *remoteConn) BeginTx(ctx context.Context, o driver.TxOptions) (driver.Tx
 	if _, err := c.call(ctx, m); err != nil {
 		return nil, err
 	}
+	c.txRef = refOf(ctx)
 	return remoteTx{c}, nil
 }
 
@@ -260,11 +268,13 @@ type remoteTx struct{ c *remoteConn }
 
 func (t remoteTx) Commit() error {
 	_, err := t.c.call(context.Background(), msg{op: opCommit})
+	t.c.txRef = ""
 	return err
 }
 
 func (t remoteTx) Rollback() error {
 	_, err := t.c.call(context.Background(), msg{op: opRollback})
+	t.c.txRef = ""
 	return err
 }
 
