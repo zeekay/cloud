@@ -48,8 +48,14 @@ func startSession(ctx context.Context, app *zip.App, refs *session.RefTable, co 
 		return err
 	}
 	srv := session.NewServer(session.Config{
-		Refs:       refs,
-		Identify:   func(c session.Cred) (string, error) { return childOf(app, c) },
+		Refs: refs,
+		Identify: func(c session.Cred) (string, error) {
+			name, err := childOf(app, c)
+			if err != nil {
+				app.Logger().Warn("session: connection refused", "pid", c.PID, "err", err)
+			}
+			return name, err
+		},
 		MaxStreams: childStreams,
 	})
 	postgres.Serve(srv, refs)
