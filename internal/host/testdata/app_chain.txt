@@ -10,5 +10,6 @@ manifest.ProviderWebhookMiddleware.func1
 ~.EdgeCORS.func2
 ~.EdgeOrigin.func1
 ~.EdgeCache.func1
+~.ReceiveRef.func1
 ~.SanitizeIdentity.func1
 ~.Bridge.func1

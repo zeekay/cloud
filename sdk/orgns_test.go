@@ -61,6 +61,9 @@ func TestOnlyOrgnsBuildsANamespace(t *testing.T) {
 	endpoints := map[string]bool{
 		"sdk/principal/orgns.go": true,
 		"finance/finance.go":     true,
+		// The host broker receives a namespace as text from a child and parses it once,
+		// before checking the app owns its subsystem.
+		"internal/driver/postgres/broker.go": true,
 	}
 
 	root, err := filepath.Abs(".")

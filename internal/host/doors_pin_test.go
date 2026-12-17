@@ -43,6 +43,7 @@ var reviewed = map[string]string{
 	"EdgeCORS":                     "request: origin and method; the path only to find the IAM sign-in routes, which are raw handlers with no second door.",
 	"EdgeOrigin":                   "request: strips an admitted Origin before a non-IAM child reads it; IAM's own routes keep it and the edge's CORS answer is restored on the way out.",
 	"EdgeCache":                    "request: the Cache-Control and ETag of an HTTP GET or HEAD; a door is a POST and passes untouched.",
+	"ReceiveRef":                   "request: takes the session reference the host attached off the request onto its context; reads no path.",
 	"SanitizeIdentity":             "request: validates the credential the request carried. Its grant is asked of the address; on a door it stands down and Permit decides on the operation (intent.go).",
 	"Bridge":                       "request: puts the request on the context.",
 	"AccountFromPrincipal":         "request: resolves the payer from the validated principal.",
