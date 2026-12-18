@@ -22,7 +22,7 @@ const (
 	CORSAllowMethods = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
 	CORSMaxAge       = "86400"
 
-	CORSExposeHeaders = "Retry-After, WWW-Authenticate, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, PAYMENT-REQUIRED, PAYMENT-RESPONSE, " +
+	CORSExposeHeaders = "X-Request-Id, X-Hanzo-Served, X-Routed-Model, Retry-After, WWW-Authenticate, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, PAYMENT-REQUIRED, PAYMENT-RESPONSE, " +
 		"X-Hanzo-Usage, X-Hanzo-Usage-Class, X-Hanzo-Paid-By, X-Hanzo-Fallback, X-Hanzo-Usage-Reason, X-Hanzo-Usage-Resets, X-Hanzo-Topup-Url, X-Hanzo-Upgrade-Url, " +
 		"x-ratelimit-limit-requests, x-ratelimit-remaining-requests, x-ratelimit-reset-requests"
 )

@@ -44,6 +44,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/apps/gateway/edge"
+	sdkedge "hanzo.ai/cloud/sdk/edge"
 	"hanzo.ai/cloud/sdk/geo"
 	"hanzo.ai/ai/address"
 	"github.com/valyala/fasthttp"
@@ -75,9 +76,7 @@ const (
 // itself by. Without them a browser SDK sees the status and nothing it can act on —
 // not when to retry, not which credential to send, not what to pay, not that a reply
 // came from a free model.
-const corsExposeHeaders = "Retry-After, WWW-Authenticate, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, PAYMENT-REQUIRED, PAYMENT-RESPONSE, " +
-	"X-Hanzo-Usage, X-Hanzo-Usage-Class, X-Hanzo-Paid-By, X-Hanzo-Fallback, X-Hanzo-Usage-Reason, X-Hanzo-Usage-Resets, X-Hanzo-Topup-Url, X-Hanzo-Upgrade-Url, " +
-	"x-ratelimit-limit-requests, x-ratelimit-remaining-requests, x-ratelimit-reset-requests"
+const corsExposeHeaders = sdkedge.CORSExposeHeaders
 
 // corsAllowHeaders answers a preflight with the header names the BROWSER said the
 // script attached — the Access-Control-Request-Headers it is asking about.

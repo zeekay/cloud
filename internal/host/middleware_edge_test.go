@@ -114,6 +114,7 @@ func TestEdgeCORS_ReflectsAllowlistedOrigin(t *testing.T) {
 	// receipt, and the usage policy's word on a reply only if they are exposed.
 	for _, h := range []string{"Retry-After", "WWW-Authenticate", "X-RateLimit-Remaining", "PAYMENT-REQUIRED", "PAYMENT-RESPONSE",
 		"X-Hanzo-Usage,", "X-Hanzo-Usage-Class", "X-Hanzo-Paid-By", "X-Hanzo-Fallback", "X-Hanzo-Usage-Reason",
+		"X-Request-Id", "X-Hanzo-Served", "X-Routed-Model",
 		"X-Hanzo-Usage-Resets", "X-Hanzo-Topup-Url", "X-Hanzo-Upgrade-Url",
 		"x-ratelimit-limit-requests", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests"} {
 		if got := res.Header.Get("Access-Control-Expose-Headers"); !strings.Contains(got, h) {
